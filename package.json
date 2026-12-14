@@ -1,0 +1,201 @@
+{
+	"name": "gfg-dsa-step-by-step",
+	"displayName": "GfG DSA Step-by-Step",
+	"description": "GeeksforGeeks DSA Step-by-Step extension for Antigravity IDE & VS Code: numbered step-by-step topics, Easy/Medium/Hard grouping, full runnable C++ templates, local sample testing, and organized workspace folders.",
+	"version": "1.0.0",
+	"publisher": "SharmaG88",
+	"author": {
+		"name": "SharmaG88"
+	},
+	"engines": {
+		"vscode": "^1.85.0"
+	},
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/SharmaG88/gfg-dsa-step-by-step.git"
+	},
+	"homepage": "https://github.com/SharmaG88/gfg-dsa-step-by-step#readme",
+	"bugs": {
+		"url": "https://github.com/SharmaG88/gfg-dsa-step-by-step/issues"
+	},
+	"categories": [
+		"Other",
+		"Education"
+	],
+	"activationEvents": [],
+	"main": "./out/extension.js",
+	"contributes": {
+		"viewsContainers": {
+			"activitybar": [
+				{
+					"id": "gfgPractice",
+					"title": "GfG DSA Step-by-Step",
+					"icon": "media/icon.svg"
+				}
+			]
+		},
+		"views": {
+			"gfgPractice": [
+				{
+					"id": "gfgPracticeProblems",
+					"name": "Problems"
+				}
+			]
+		},
+		"commands": [
+			{
+				"command": "gfgPractice.refresh",
+				"title": "GFG: Refresh Topic List",
+				"icon": "$(refresh)"
+			},
+			{
+				"command": "gfgPractice.openProblem",
+				"title": "GFG: Open Problem"
+			},
+			{
+				"command": "gfgPractice.filterByDifficulty",
+				"title": "GFG: Filter by Difficulty",
+				"icon": "$(filter)"
+			},
+			{
+				"command": "gfgPractice.search",
+				"title": "GFG: Search Problems",
+				"icon": "$(search)"
+			},
+			{
+				"command": "gfgPractice.clearFilters",
+				"title": "GFG: Clear All Filters",
+				"icon": "$(clear-all)"
+			},
+			{
+				"command": "gfgPractice.setStatusFilter",
+				"title": "GFG: Filter by Status"
+			},
+			{
+				"command": "gfgPractice.runSample",
+				"title": "GFG: Run Against Sample Cases",
+				"icon": "$(play)"
+			},
+			{
+				"command": "gfgPractice.openInBrowser",
+				"title": "GFG: Open in Browser to Submit",
+				"icon": "$(link-external)"
+			},
+			{
+				"command": "gfgPractice.markSolved",
+				"title": "GFG: Mark as Solved"
+			},
+			{
+				"command": "gfgPractice.markUnsolved",
+				"title": "GFG: Mark as Unsolved"
+			},
+			{
+				"command": "gfgPractice.pickLanguage",
+				"title": "GFG: Change Language for This Problem"
+			}
+		],
+		"menus": {
+			"view/title": [
+				{
+					"command": "gfgPractice.refresh",
+					"when": "view == gfgPracticeProblems",
+					"group": "navigation@1"
+				},
+				{
+					"command": "gfgPractice.search",
+					"when": "view == gfgPracticeProblems",
+					"group": "navigation@2"
+				},
+				{
+					"command": "gfgPractice.filterByDifficulty",
+					"when": "view == gfgPracticeProblems",
+					"group": "navigation@3"
+				},
+				{
+					"command": "gfgPractice.clearFilters",
+					"when": "view == gfgPracticeProblems",
+					"group": "navigation@4"
+				}
+			],
+			"view/item/context": [
+				{
+					"command": "gfgPractice.markSolved",
+					"when": "view == gfgPracticeProblems && viewItem == problem"
+				},
+				{
+					"command": "gfgPractice.markUnsolved",
+					"when": "view == gfgPracticeProblems && viewItem == problem"
+				},
+				{
+					"command": "gfgPractice.openInBrowser",
+					"when": "view == gfgPracticeProblems && viewItem == problem"
+				}
+			],
+			"editor/title": [
+				{
+					"command": "gfgPractice.runSample",
+					"when": "resourceScheme == gfg-practice-fs",
+					"group": "navigation@1"
+				},
+				{
+					"command": "gfgPractice.openInBrowser",
+					"when": "resourceScheme == gfg-practice-fs",
+					"group": "navigation@2"
+				}
+			]
+		},
+		"configuration": {
+			"title": "GfG DSA Step-by-Step",
+			"properties": {
+				"gfgPractice.defaultLanguage": {
+					"type": "string",
+					"enum": [
+						"cpp",
+						"java",
+						"python",
+						"javascript",
+						"c"
+					],
+					"default": "cpp",
+					"description": "Default language used when opening a new problem."
+				},
+				"gfgPractice.compilerPaths": {
+					"type": "object",
+					"default": {},
+					"description": "Override the executable path used for each language, e.g. { \"cpp\": \"/usr/bin/g++\" }."
+				},
+				"gfgPractice.problemCacheTtlHours": {
+					"type": "number",
+					"default": 24,
+					"description": "How long (in hours) a cached topic-list or per-topic problem list is considered fresh before it's re-scraped."
+				},
+				"gfgPractice.workspaceStorageFolder": {
+					"type": "string",
+					"default": "gfg-solutions",
+					"description": "Folder (relative to the open workspace, or under your home directory if no workspace is open) where solution files are kept."
+				},
+				"gfgPractice.chromeExecutablePath": {
+					"type": "string",
+					"default": "",
+					"description": "Path to a Chrome/Edge/Chromium executable, used to render GfG's pages (which load their content via client-side JavaScript, so a plain HTTP fetch can't see it). Leave blank to auto-detect a browser already installed on your system."
+				},
+				"gfgPractice.headlessBrowser": {
+					"type": "boolean",
+					"default": true,
+					"description": "Run the scraping browser headlessly. Set to false to watch it work (useful for debugging if scraping stops returning results)."
+				},
+				"gfgPractice.maxPagesPerTopic": {
+					"type": "number",
+					"default": 15,
+					"description": "Safety cap on how many result pages to click through when loading a single topic's problems (each page is ~20-30 problems)."
+				}
+			}
+		}
+	},
+	"dependencies": {
+		"node-fetch": "^2.7.0",
+		"puppeteer-core": "^25.11.0",
+		"sanitize-html": "^2.13.0"
+	}
+}
