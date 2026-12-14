@@ -2,7 +2,7 @@
 
 Custom Antigravity IDE & VS Code extension for solving [GeeksforGeeks DSA Step-by-Step](https://www.geeksforgeeks.org/explore/dsa-step-by-step) problems locally.
 
-> Forked & customized under MIT License from `aniket-johri/cpp-practice-vscode`. Not affiliated with GeeksforGeeks.
+> Independent, unofficial extension for Antigravity IDE & VS Code. Not affiliated with or endorsed by GeeksforGeeks.
 
 ## Features
 
