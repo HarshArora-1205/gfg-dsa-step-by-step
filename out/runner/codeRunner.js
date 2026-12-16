@@ -87,11 +87,12 @@ function extractJavaClassName(sourceCode) {
     const match = sourceCode.match(/public\s+class\s+(\w+)/);
     return match ? match[1] : 'Main';
 }
-async function runAgainstSamples(sourcePath, language, problem) {
-    if (problem.samples.length === 0) {
+async function runAgainstSamples(sourcePath, language, problem, overrideSamples) {
+    const samplesToRun = Array.isArray(overrideSamples) ? overrideSamples : (problem.samples || []);
+    if (samplesToRun.length === 0) {
         return {
             results: [],
-            compileError: 'No sample test cases were found for this problem in the cached data. Try CPP: Refresh Topic List, or open the problem in your browser to double check the examples.'
+            compileError: 'No sample test cases were found for this problem in the cached data. Try GfG: Refresh Topic List, or use the Custom Test Case runner below.'
         };
     }
     const config = (0, languageConfig_1.getLanguageConfig)(language);
@@ -133,19 +134,20 @@ async function runAgainstSamples(sourcePath, language, problem) {
             runCommand = config.run(sourcePath, null);
         }
         const results = [];
-        for (let i = 0; i < problem.samples.length; i++) {
-            const sample = problem.samples[i];
-            const normalizedInput = normalizeHarnessInput(sample.input);
+        for (let i = 0; i < samplesToRun.length; i++) {
+            const sample = samplesToRun[i];
+            const normalizedInput = Array.isArray(overrideSamples) ? String(sample.input ?? '') : normalizeHarnessInput(sample.input);
             const sampleInput = useHarnessIo ? `1\n${normalizedInput}` : (hasMain ? normalizedInput : sample.input);
             const { stdout, stderr, timedOut } = await runProcess(runCommand.command, runCommand.args, sampleInput, tmpDir);
             const actualOutput = normalizeOutput((useHarnessIo || hasMain) ? normalizeHarnessOutput(stdout) : stdout);
-            const expectedOutput = normalizeOutput(sample.output);
+            const expectedOutput = normalizeOutput(sample.output ?? '');
+            const passed = !timedOut && (expectedOutput === '' ? true : actualOutput === expectedOutput);
             results.push({
                 sampleIndex: i,
                 input: sample.input,
                 expectedOutput: sample.output,
                 actualOutput: stdout,
-                passed: !timedOut && actualOutput === expectedOutput,
+                passed,
                 errorOutput: stderr || undefined,
                 timedOut
             });

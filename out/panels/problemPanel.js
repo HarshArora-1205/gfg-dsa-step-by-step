@@ -44,6 +44,7 @@ class ProblemPanelManager {
     constructor(extensionUri) {
         this.extensionUri = extensionUri;
         this.panels = new Map();
+        this.customState = new Map();
     }
     show(problem, language, onAction) {
         const existing = this.panels.get(problem.id);
@@ -57,6 +58,9 @@ class ProblemPanelManager {
         panel.webview.onDidReceiveMessage((msg) => {
             if (msg?.type === 'run' || msg?.type === 'openInBrowser' || msg?.type === 'markSolved' || msg?.type === 'markUnsolved') {
                 onAction(msg.type);
+            } else if (msg?.type === 'runCustom') {
+                this.customState.set(problem.id, { input: String(msg.input ?? ''), expected: String(msg.expected ?? '') });
+                onAction(msg);
             }
         });
         panel.onDidDispose(() => this.panels.delete(problem.id));
@@ -68,6 +72,7 @@ class ProblemPanelManager {
     }
     renderHtml(webview, problem, language) {
         const nonce = String(Date.now());
+        const savedCustom = this.customState.get(problem.id) ?? { input: '', expected: '' };
         const samplesHtml = problem.samples
             .map((s, i) => `
         <div class="sample">
@@ -116,6 +121,9 @@ class ProblemPanelManager {
   .case-pass { color: var(--vscode-testing-iconPassed, #73c991); }
   .case-fail { color: var(--vscode-testing-iconFailed, #f48771); }
   .case-block { border: 1px solid var(--panel-border); border-left: 3px solid var(--panel-border); border-radius: 3px; padding: 9px 12px; margin-bottom: 9px; background: color-mix(in srgb, var(--panel) 60%, transparent); }
+  .custom-box { border: 1px solid var(--panel-border); border-radius: 4px; padding: 12px 15px; margin: 16px 0; background: color-mix(in srgb, var(--panel) 50%, transparent); }
+  .custom-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .custom-box textarea { width: 100%; box-sizing: border-box; min-height: 70px; background: var(--vscode-input-background, #11151b); color: var(--vscode-input-foreground, var(--vscode-foreground)); border: 1px solid var(--panel-border); border-radius: 3px; padding: 8px; font-family: var(--vscode-editor-font-family, monospace); font-size: .9em; resize: vertical; }
 </style>
 </head>
 <body>
@@ -140,6 +148,23 @@ class ProblemPanelManager {
     <button id="unsolvedBtn" class="secondary">↶ Mark as Unsolved</button>
   </div>
 
+  <div class="custom-box">
+    <h3 style="margin-top:0;">Custom Test Case</h3>
+    <div class="custom-grid">
+      <div>
+        <div class="tags" style="margin:0 0 4px;">Custom Stdin</div>
+        <textarea id="customInput" placeholder="Paste custom input...">${escapeHtml(savedCustom.input)}</textarea>
+      </div>
+      <div>
+        <div class="tags" style="margin:0 0 4px;">Expected Output (optional)</div>
+        <textarea id="customExpected" placeholder="Optional expected stdout...">${escapeHtml(savedCustom.expected)}</textarea>
+      </div>
+    </div>
+    <div style="margin-top:10px;">
+      <button id="runCustomBtn" class="secondary">▶ Run Custom Input</button>
+    </div>
+  </div>
+
   <div id="results"></div>
 
 <script nonce="${nonce}">
@@ -148,6 +173,11 @@ class ProblemPanelManager {
   document.getElementById('openBtn').addEventListener('click', () => vscode.postMessage({ type: 'openInBrowser' }));
   document.getElementById('solvedBtn').addEventListener('click', () => vscode.postMessage({ type: 'markSolved' }));
   document.getElementById('unsolvedBtn').addEventListener('click', () => vscode.postMessage({ type: 'markUnsolved' }));
+  document.getElementById('runCustomBtn').addEventListener('click', () => vscode.postMessage({
+    type: 'runCustom',
+    input: document.getElementById('customInput').value,
+    expected: document.getElementById('customExpected').value
+  }));
 
   window.addEventListener('message', (event) => {
     const msg = event.data;

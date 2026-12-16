@@ -47,16 +47,16 @@ function registerCommands(deps) {
     void tree;
 }
 async function refreshTopicList(deps) {
-    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'CPP Practice: fetching topic list' }, async () => {
+    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'GfG DSA: fetching topic list' }, async () => {
         const { topics, usedFallback } = await (0, topicScraper_1.fetchTopics)();
         await deps.cache.setTopics(topics);
         deps.tree.refresh();
         if (usedFallback) {
-            vscode.window.showWarningMessage('CPP Practice: could not confirm the live topic list, so a cached known-good list is being used instead. ' +
+            vscode.window.showWarningMessage('GfG DSA: could not confirm the live topic list, so a cached known-good list is being used instead. ' +
                 'Per-topic problem lists still load live when you expand a topic.');
         }
         else {
-            vscode.window.showInformationMessage(`CPP Practice: loaded ${topics.length} topics (${topics.reduce((s, t) => s + t.problemCount, 0)} problems total). Expand a topic to load its problems.`);
+            vscode.window.showInformationMessage(`GfG DSA: loaded ${topics.length} topics (${topics.reduce((s, t) => s + t.problemCount, 0)} problems total). Expand a topic to load its problems.`);
         }
     });
 }
@@ -117,6 +117,7 @@ function extractSubmissionCode(fullCode, language) {
     }
     const head = fullCode
         .slice(0, mainMatch.index)
+        .replace(/^\s*\/\/\s*(?:Problem|URL|Difficulty):[^\r\n]*\r?\n?/gm, '')
         .replace(/^\s*#include[^\r\n]*\r?\n/gm, '')
         .replace(/^\s*using\s+namespace\s+std;\s*\r?\n?/gm, '')
         .trim();
@@ -144,10 +145,10 @@ async function getProblemDetailCached(deps, summary) {
         }
         return cached;
     }
-    return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `CPP Practice: loading "${summary.title}"` }, async () => {
+    return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `GfG DSA: loading "${summary.title}"` }, async () => {
         const { detail, warning } = await (0, problemDetailScraper_1.fetchProblemDetailViaBrowser)(summary.url);
         if (warning) {
-            vscode.window.showWarningMessage(`CPP Practice: ${warning}`);
+            vscode.window.showWarningMessage(`GfG DSA: ${warning}`);
         }
         const merged = {
             ...detail,
@@ -165,19 +166,24 @@ async function openProblem(deps, summary) {
         const language = await resolveLanguage(detail.id, deps.progress);
         const filePath = await (0, solutionFiles_1.ensureSolutionFile)(detail, language);
         deps.registry.register({ problem: detail, language, filePath });
+        await vscode.commands.executeCommand('setContext', 'gfgPractice.hasActiveProblem', true);
         const doc = await vscode.workspace.openTextDocument(filePath);
         await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.One, preview: false });
         deps.panels.show(detail, language, (action) => handlePanelAction(deps, detail, language, filePath, action));
     }
     catch (err) {
-        vscode.window.showErrorMessage(`CPP Practice: could not open "${summary.title}" — ${err?.message ?? err}`);
+        vscode.window.showErrorMessage(`GfG DSA: could not open "${summary.title}" — ${err?.message ?? err}`);
     }
 }
 async function handlePanelAction(deps, problem, language, filePath, action) {
-    if (action === 'run') {
+    const actionType = typeof action === 'string' ? action : action?.type;
+    if (actionType === 'run') {
         await runAndReport(deps, problem, language, filePath);
     }
-    else if (action === 'openInBrowser') {
+    else if (actionType === 'runCustom') {
+        await runAndReport(deps, problem, language, filePath, [{ input: String(action.input ?? ''), output: String(action.expected ?? '') }]);
+    }
+    else if (actionType === 'openInBrowser') {
         await vscode.workspace.saveAll(false);
         const fullCode = await fs.promises.readFile(filePath, 'utf-8');
         await vscode.env.clipboard.writeText(extractSubmissionCode(fullCode, language));
@@ -193,22 +199,27 @@ async function handlePanelAction(deps, problem, language, filePath, action) {
         vscode.window.showInformationMessage(`Marked "${problem.title}" as unsolved locally.`);
     }
 }
-async function runAndReport(deps, problem, language, filePath) {
+async function runAndReport(deps, problem, language, filePath, overrideSamples) {
     await vscode.workspace.saveAll(false);
-    const report = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Running "${problem.title}" against sample cases...` }, () => (0, codeRunner_1.runAgainstSamples)(filePath, language, problem));
+    const report = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Running "${problem.title}"...` }, () => (0, codeRunner_1.runAgainstSamples)(filePath, language, problem, overrideSamples));
     deps.panels.postRunResult(problem.id, report);
     await deps.progress.recordAttempt(problem.id, language);
     if (report.compileError) {
-        vscode.window.showErrorMessage(`CPP Practice: ${report.compileError}`);
+        vscode.window.showErrorMessage(`GfG DSA: ${report.compileError}`);
         return;
     }
     const passed = report.results.filter((r) => r.passed).length;
     const total = report.results.length;
+    const hasExpected = report.results.some((r) => String(r.expectedOutput ?? '').trim() !== '');
+    const autoMark = vscode.workspace.getConfiguration('gfgPractice').get('autoMarkSolved', true);
     if (total > 0 && passed === total) {
-        vscode.window.showInformationMessage(`✓ All ${total} sample case(s) passed. Remember to submit on GfG to confirm the real verdict.`);
+        if (autoMark && hasExpected) {
+            await deps.progress.markSolved(problem.id);
+        }
+        vscode.window.showInformationMessage(`✓ All ${total} case(s) passed!`);
     }
     else if (total > 0) {
-        vscode.window.showWarningMessage(`${passed}/${total} sample case(s) passed. See the problem panel for details.`);
+        vscode.window.showWarningMessage(`${passed}/${total} case(s) passed. See the problem panel for details.`);
     }
 }
 function resolveFromActiveEditorOrArg(deps, arg) {
@@ -223,7 +234,7 @@ function resolveFromActiveEditorOrArg(deps, arg) {
 async function runSampleCommand(deps, arg) {
     const resolved = resolveFromActiveEditorOrArg(deps, arg);
     if (!resolved) {
-        vscode.window.showWarningMessage('CPP Practice: open a problem from the sidebar first, then use Run from its editor tab.');
+        vscode.window.showWarningMessage('GfG DSA: open a problem from the sidebar first, then use Run from its editor tab.');
         return;
     }
     await runAndReport(deps, resolved.problem, resolved.language, resolved.filePath);
@@ -232,7 +243,7 @@ async function openInBrowserCommand(deps, arg) {
     const resolved = resolveFromActiveEditorOrArg(deps, arg);
     const url = arg?.problem?.url ?? resolved?.problem.url;
     if (!url) {
-        vscode.window.showWarningMessage('CPP Practice: could not determine which problem to open.');
+        vscode.window.showWarningMessage('GfG DSA: could not determine which problem to open.');
         return;
     }
     if (resolved) {
@@ -248,7 +259,7 @@ async function openInBrowserCommand(deps, arg) {
 async function markSolvedCommand(deps, arg, solved) {
     const problemId = arg?.problem?.id ?? resolveFromActiveEditorOrArg(deps, arg)?.problem.id;
     if (!problemId) {
-        vscode.window.showWarningMessage('CPP Practice: could not determine which problem to update.');
+        vscode.window.showWarningMessage('GfG DSA: could not determine which problem to update.');
         return;
     }
     if (solved) {
@@ -261,7 +272,7 @@ async function markSolvedCommand(deps, arg, solved) {
 async function pickLanguageCommand(deps, arg) {
     const resolved = resolveFromActiveEditorOrArg(deps, arg);
     if (!resolved) {
-        vscode.window.showWarningMessage('CPP Practice: open a problem first.');
+        vscode.window.showWarningMessage('GfG DSA: open a problem first.');
         return;
     }
     const languages = ['cpp', 'java', 'python', 'javascript', 'c'];

@@ -32,12 +32,12 @@ chmod +x install.sh && ./install.sh
 ```
 
 ### Option 2: Install the `.vsix` directly
-Download `gfg-dsa-step-by-step-1.0.0.vsix` from this repo and install it via CLI or the Extensions panel (**`...` -> Install from VSIX...**):
+Download `gfg-dsa-step-by-step-1.1.0.vsix` from this repo and install it via CLI or the Extensions panel (**`...` -> Install from VSIX...**):
 
 ```bash
-antigravity-ide --install-extension gfg-dsa-step-by-step-1.0.0.vsix
+antigravity-ide --install-extension gfg-dsa-step-by-step-1.1.0.vsix
 # and/or for VS Code:
-code --install-extension gfg-dsa-step-by-step-1.0.0.vsix
+code --install-extension gfg-dsa-step-by-step-1.1.0.vsix
 ```
 
 ## Rebuild `.vsix` from source (Windows)

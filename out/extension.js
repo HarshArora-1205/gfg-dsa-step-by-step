@@ -73,11 +73,31 @@ async function activate(context) {
     const panels = new problemPanel_1.ProblemPanelManager(context.extensionUri);
     const registry = new openSolutionsRegistry_1.OpenSolutionsRegistry();
     const treeView = vscode.window.createTreeView('gfgPracticeProblems', { treeDataProvider: tree });
-    context.subscriptions.push(treeView);
+    const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 51);
+    statusBar.command = 'gfgPractice.search';
+    statusBar.tooltip = 'Search GeeksforGeeks DSA Step-by-Step problems';
+    const updateStatusBar = () => {
+        const solvedCount = Object.values(progress.entries || {}).filter((e) => e && e.status === 'solved').length;
+        statusBar.text = `$(check) GfG DSA: ${solvedCount} solved`;
+        statusBar.show();
+    };
+    const syncActiveContext = (editor) => {
+        const filePath = editor?.document?.uri?.scheme === 'file' ? editor.document.uri.fsPath : undefined;
+        const active = Boolean(filePath && registry.lookup(filePath));
+        void vscode.commands.executeCommand('setContext', 'gfgPractice.hasActiveProblem', active);
+    };
+    updateStatusBar();
+    syncActiveContext(vscode.window.activeTextEditor);
+    context.subscriptions.push(
+        treeView,
+        statusBar,
+        progress.onDidChange(() => updateStatusBar()),
+        vscode.window.onDidChangeActiveTextEditor((editor) => syncActiveContext(editor))
+    );
     (0, commands_1.registerCommands)({ context, cache, progress, tree, panels, registry });
     if (!cache.getTopics()) {
         vscode.window
-            .showInformationMessage('CPP Practice: no topics loaded yet. Run "CPP: Refresh Topic List" to get started.', 'Refresh now')
+            .showInformationMessage('GfG DSA: no topics loaded yet. Run "GFG: Refresh Topic List" to get started.', 'Refresh now')
             .then((choice) => {
             if (choice === 'Refresh now') {
                 vscode.commands.executeCommand('gfgPractice.refresh');
