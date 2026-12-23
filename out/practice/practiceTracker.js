@@ -115,11 +115,16 @@ class PracticeTracker {
       }),
       vscode.commands.registerCommand(`${this.commandPrefix}.startSession`, () => this.promptStartSession()),
       vscode.commands.registerCommand(`${this.commandPrefix}.endSession`, () => this.endSession("ended")),
-      vscode.commands.registerCommand(`${this.commandPrefix}.sessionMenu`, () => this.showSessionMenu()),
-      vscode.commands.registerCommand(`${this.commandPrefix}.timerMenu`, () => this.showTimerMenu()),
-      vscode.commands.registerCommand(`${this.commandPrefix}.toggleTimer`, () => this.togglePause()),
-      vscode.commands.registerCommand(`${this.commandPrefix}.resetTimer`, () => this.resetActiveTimer())
+      vscode.commands.registerCommand(`${this.commandPrefix}.sessionMenu`, () => this.showSessionMenu())
     );
+    if (this.timerFeature) {
+      // An extension with its own problem timer (timer: false) only gets the session commands.
+      this.disposables.push(
+        vscode.commands.registerCommand(`${this.commandPrefix}.timerMenu`, () => this.showTimerMenu()),
+        vscode.commands.registerCommand(`${this.commandPrefix}.toggleTimer`, () => this.togglePause()),
+        vscode.commands.registerCommand(`${this.commandPrefix}.resetTimer`, () => this.resetActiveTimer())
+      );
+    }
     if (options.autoTick !== false) {
       const handle = setInterval(() => this.tick(), 1000);
       this.disposables.push({ dispose: () => clearInterval(handle) });

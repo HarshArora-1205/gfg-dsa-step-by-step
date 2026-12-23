@@ -10,6 +10,8 @@
  *     { type: "cases:run",   cases, indices }      run these cases
  *     { type: "cases:reset" }                        back to the statement's examples
  *     { type: "cases:toRaw", index, args }           convert argument values to raw input
+ * The page can call window.dsaTestCases.runAll() (same as the block's "Run all cases" button) or
+ * window.dsaTestCases.flush() (save pending edits now).
  *   extension -> webview
  *     { type: "cases:running", indices }
  *     { type: "cases:result",  indices, report }     report = { compileError?, results[] }
@@ -109,6 +111,8 @@ function testCaseClient(init) {
     vscode.postMessage({ type: "cases:run", cases: cases, indices: indices });
   }
   function allIndices() { return cases.map(function (_, i) { return i; }); }
+  // For the page's own "Run all" button: runs what is on screen now, not what was last saved.
+  window.dsaTestCases = { runAll: function () { run(allIndices()); }, flush: flushSave };
   function textArea(value, rows, placeholder, onInput) {
     var area = el("textarea", { rows: String(rows), spellcheck: "false", placeholder: placeholder || "" });
     area.value = value;

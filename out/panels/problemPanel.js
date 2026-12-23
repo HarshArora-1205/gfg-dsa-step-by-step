@@ -148,6 +148,7 @@ class ProblemPanelManager {
   .sample-title { color: var(--accent); font-weight: 600; margin-bottom: 8px; }
   pre { white-space: pre-wrap; word-break: break-word; margin: 6px 0; padding: 9px 11px; border-radius: 3px; background: var(--vscode-textCodeBlock-background, #11151b); color: var(--vscode-textPreformat-foreground, var(--vscode-foreground)); font-family: var(--vscode-editor-font-family, monospace); font-size: .92em; }
   .format-note { font-size: .85em; color: var(--muted); }
+  [hidden] { display: none !important; }
   ${testCases.css}
 </style>
 </head>
@@ -206,7 +207,8 @@ class ProblemPanelManager {
     timer.textContent = (view.running ? '⏱ ' : '⏸ ') + clock(view.seconds);
     timer.className = 'badge timer' + (view.running ? '' : ' paused');
   }
-  $('runBtn').addEventListener('click', () => vscode.postMessage({ type: 'run' }));
+  // Runs what is in the boxes right now (an edit may not have been saved yet).
+  $('runBtn').addEventListener('click', () => (window.dsaTestCases ? window.dsaTestCases.runAll() : vscode.postMessage({ type: 'run' })));
   $('openBtn').addEventListener('click', () => vscode.postMessage({ type: 'openInBrowser' }));
   $('solvedBtn').addEventListener('click', () => vscode.postMessage({ type: view.status === 'solved' ? 'markUnsolved' : 'markSolved' }));
   $('starBtn').addEventListener('click', () => vscode.postMessage({ type: 'toggleFavorite' }));
