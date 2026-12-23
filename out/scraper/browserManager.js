@@ -46,12 +46,14 @@ const WINDOWS_CANDIDATES = [
     '%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe',
     '%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe',
     '%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe',
-    '%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe'
+    '%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe',
+    '%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe'
 ];
 const MAC_CANDIDATES = [
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-    '/Applications/Chromium.app/Contents/MacOS/Chromium'
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser'
 ];
 const LINUX_CANDIDATES = [
     '/usr/bin/google-chrome-stable',
@@ -59,7 +61,12 @@ const LINUX_CANDIDATES = [
     '/usr/bin/chromium-browser',
     '/usr/bin/chromium',
     '/usr/bin/microsoft-edge',
-    '/snap/bin/chromium'
+    '/usr/bin/microsoft-edge-stable',
+    '/usr/bin/brave-browser',
+    '/usr/bin/brave-browser-stable',
+    '/opt/brave.com/brave/brave',
+    '/snap/bin/chromium',
+    '/snap/bin/brave'
 ];
 function expandWindowsEnvVars(p) {
     return p.replace(/%([^%]+)%/g, (_, name) => process.env[name] ?? '');
