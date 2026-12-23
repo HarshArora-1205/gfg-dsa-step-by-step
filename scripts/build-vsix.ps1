@@ -25,7 +25,7 @@ if (Test-Path $StageRoot) { Remove-Item $StageRoot -Recurse -Force }
 $ExtDir = Join-Path $StageRoot "extension"
 New-Item -ItemType Directory -Path $ExtDir -Force | Out-Null
 
-foreach ($item in @("package.json", "README.md", "LICENSE.txt", "media", "out", "node_modules")) {
+foreach ($item in @("package.json", "README.md", "LICENSE.txt", "media", "out", "browser-helper", "node_modules")) {
   $src = Join-Path $RepoRoot $item
   if (Test-Path $src) {
     Copy-Item -Path $src -Destination (Join-Path $ExtDir $item) -Recurse -Force
