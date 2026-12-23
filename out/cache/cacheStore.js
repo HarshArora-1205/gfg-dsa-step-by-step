@@ -110,7 +110,7 @@ class CacheStore {
     /** Looks up a problem summary across whichever topics have already been loaded. */
     findLoadedProblemSummary(problemId) {
         for (const topicList of Object.values(this.cache.problemsByTopic)) {
-            const found = topicList.items.find((p) => p.id === problemId);
+            const found = topicList?.items?.find((p) => p.id === problemId);
             if (found)
                 return found;
         }

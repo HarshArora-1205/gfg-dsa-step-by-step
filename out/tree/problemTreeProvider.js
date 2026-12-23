@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ProblemTreeProvider = exports.MessageTreeItem = exports.ProblemTreeItem = exports.DifficultyTreeItem = exports.TopicTreeItem = void 0;
+exports.ProblemTreeProvider = exports.MessageTreeItem = exports.ProblemTreeItem = exports.DifficultyTreeItem = exports.TopicTreeItem = exports.FavoritesTreeItem = void 0;
 const vscode = __importStar(require("vscode"));
 const problemListScraper_1 = require("../scraper/problemListScraper");
 const topicScraper_1 = require("../scraper/topicScraper");
@@ -89,16 +89,30 @@ class DifficultyTreeItem extends vscode.TreeItem {
 }
 exports.DifficultyTreeItem = DifficultyTreeItem;
 class ProblemTreeItem extends vscode.TreeItem {
-    constructor(problem, status) {
+    constructor(problem, status, favorite = false, inFavorites = false) {
         super(problem.title, vscode.TreeItemCollapsibleState.None);
         this.problem = problem;
-        this.description = `${problem.difficulty}${problem.accuracyPercent !== undefined ? ' · ' + problem.accuracyPercent + '%' : ''}`;
-        this.tooltip = `${problem.title}\nDifficulty: ${problem.difficulty}\nStatus: ${status}`;
-        this.iconPath = new vscode.ThemeIcon(STATUS_ICON[status] ?? 'circle-outline', new vscode.ThemeColor(DIFFICULTY_COLOR[problem.difficulty]));
-        this.contextValue = 'problem';
+        if (inFavorites) {
+            this.id = `favorite:${problem.id}`;
+        }
+        this.description = `${favorite && !inFavorites ? '★ ' : ''}${problem.difficulty}${problem.accuracyPercent !== undefined ? ' · ' + problem.accuracyPercent + '%' : ''}`;
+        this.tooltip = `${problem.title}\nDifficulty: ${problem.difficulty}\nStatus: ${status}${favorite ? '\nFavourite' : ''}`;
+        this.iconPath = new vscode.ThemeIcon(STATUS_ICON[status] ?? 'circle-outline', new vscode.ThemeColor(DIFFICULTY_COLOR[problem.difficulty] ?? 'testing.iconPassed'));
+        // "problem" stays a prefix so existing menu clauses keep matching.
+        this.contextValue = favorite ? 'problemFavorite' : 'problem';
         this.command = { command: 'gfgPractice.openProblem', title: 'Open Problem', arguments: [problem] };
     }
 }
+class FavoritesTreeItem extends vscode.TreeItem {
+    constructor(count) {
+        super('Favourites', count > 0 ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed);
+        this.id = 'favorites-root';
+        this.description = count > 0 ? `${count}` : 'star a problem to add it';
+        this.contextValue = 'favorites';
+        this.iconPath = new vscode.ThemeIcon('star-full', new vscode.ThemeColor('charts.yellow'));
+    }
+}
+exports.FavoritesTreeItem = FavoritesTreeItem;
 exports.ProblemTreeItem = ProblemTreeItem;
 class MessageTreeItem extends vscode.TreeItem {
     constructor(message, icon = 'info') {
@@ -141,13 +155,24 @@ class ProblemTreeProvider {
                 return [new MessageTreeItem('Run "CPP: Refresh Topic List" to get started', 'cloud-download')];
             }
             const orderedTopics = (0, topicScraper_1.orderAndMergeTopics)(topics);
-            return orderedTopics.map((t, index) => new TopicTreeItem(t, this.loadedCountFor(t.name), index));
+            const favoriteCount = typeof this.progress.favorites === 'function' ? this.progress.favorites().length : 0;
+            return [
+                new FavoritesTreeItem(favoriteCount),
+                ...orderedTopics.map((t, index) => new TopicTreeItem(t, this.loadedCountFor(t.name), index))
+            ];
+        }
+        if (element instanceof FavoritesTreeItem) {
+            const favorites = this.progress.favorites();
+            if (favorites.length === 0) {
+                return [new MessageTreeItem('No favourites yet - click the star next to a problem.', 'star-empty')];
+            }
+            return favorites.map((p) => new ProblemTreeItem(this.cache.findLoadedProblemSummary(p.id) ?? p, this.progress.getStatus(p.id), true, true));
         }
         if (element instanceof TopicTreeItem) {
             return this.getDifficultyGroupsForTopicNode(element.topic);
         }
         if (element instanceof DifficultyTreeItem) {
-            return element.problems.map((p) => new ProblemTreeItem(p, this.progress.getStatus(p.id)));
+            return element.problems.map((p) => new ProblemTreeItem(p, this.progress.getStatus(p.id), this.progress.isFavorite(p.id)));
         }
         return [];
     }

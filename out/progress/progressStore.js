@@ -96,6 +96,44 @@ class ProgressStore {
     allEntries() {
         return this.entries;
     }
+    // --- Favourites (kept on the same entry so they travel with progress) ---
+    isFavorite(problemId) {
+        return Boolean(this.entries[problemId]?.favorite);
+    }
+    /** `summary` needs id, title, url, difficulty so the Favourites list works before its topic is loaded. */
+    async setFavorite(summary, on) {
+        const existing = this.get(summary.id);
+        if (on) {
+            this.entries[summary.id] = {
+                ...existing,
+                favorite: {
+                    title: summary.title,
+                    url: summary.url,
+                    difficulty: summary.difficulty,
+                    tags: Array.isArray(summary.tags) ? summary.tags.slice(0, 5) : [],
+                    addedAt: Date.now()
+                }
+            };
+        }
+        else if (this.entries[summary.id]) {
+            const { favorite, ...rest } = this.entries[summary.id];
+            void favorite;
+            this.entries[summary.id] = rest;
+        }
+        await this.persist();
+    }
+    favorites() {
+        return Object.entries(this.entries)
+            .filter(([, entry]) => entry && entry.favorite)
+            .sort((a, b) => (a[1].favorite.addedAt || 0) - (b[1].favorite.addedAt || 0))
+            .map(([id, entry]) => ({
+            id,
+            title: entry.favorite.title || id,
+            url: entry.favorite.url || `https://www.geeksforgeeks.org/problems/${id}/1`,
+            difficulty: entry.favorite.difficulty || 'Easy',
+            tags: entry.favorite.tags || []
+        }));
+    }
 }
 exports.ProgressStore = ProgressStore;
 //# sourceMappingURL=progressStore.js.map
