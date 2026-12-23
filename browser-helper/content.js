@@ -9,6 +9,11 @@
  * What it does NOT do: it never clicks Run or Submit, never reads the page
  * beyond locating the editor, never stores anything and never makes a network
  * request. Without the fragment it exits on the first line.
+ *
+ * Because any link can carry such a fragment, a paste is never silent or
+ * final: a notice appears with an Undo button that puts back what the editor
+ * held before, the code is put in at most a few times, and it stops the
+ * moment you type in the editor.
  */
 (function () {
   "use strict";
@@ -22,6 +27,9 @@
   } catch (e) {
     /* keep going: the paste still works */
   }
+
+  // The editor extensions never send more than about 100 KB; anything much larger is not from them.
+  if (match[1].length > 400000) return;
 
   var payload;
   try {
@@ -39,7 +47,7 @@
   var code = payload.code.replace(/\r\n/g, "\n");
   var wantedLang = String(payload.lang || "").toLowerCase();
 
-  var LANGUAGE_NAMES = { cpp: "C++", c: "C", java: "Java", python: "Python", javascript: "JavaScript", csharp: "C#" };
+  var LANGUAGE_NAMES = { cpp: "C++", c: "C", java: "Java", python: "Python", javascript: "JavaScript", typescript: "TypeScript", csharp: "C#" };
   var SITE_LANGUAGE_NAMES = { c_cpp: "C/C++", cpp: "C++", c: "C", java: "Java", python: "Python", python3: "Python", javascript: "JavaScript", typescript: "TypeScript", csharp: "C#", golang: "Go", rust: "Rust", kotlin: "Kotlin" };
   // What each editor calls our languages.
   var LANGUAGE_ALIASES = {
@@ -48,6 +56,7 @@
     java: ["java", "text/x-java"],
     python: ["python", "python3", "text/x-python"],
     javascript: ["javascript", "js", "text/javascript"],
+    typescript: ["typescript", "ts", "text/typescript", "application/typescript"],
     csharp: ["csharp", "c#", "text/x-csharp"]
   };
 
@@ -172,25 +181,48 @@
   }
 
   var toastEl = null;
-  function toast(text, isWarning) {
+  var toastText = null;
+  var toastButton = null;
+  /** Shows a short notice; with `onUndo` it carries an Undo button and stays longer. */
+  function toast(text, isWarning, onUndo) {
     try {
       if (!document.body) return;
       if (!toastEl) {
         toastEl = document.createElement("div");
         toastEl.setAttribute("role", "status");
         toastEl.style.cssText =
-          "position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:340px;padding:9px 14px;border-radius:6px;" +
+          "position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:360px;padding:9px 14px;border-radius:6px;" +
           "font:13px/1.4 system-ui,-apple-system,'Segoe UI',sans-serif;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.35);" +
           "pointer-events:none;transition:opacity .3s ease;opacity:0;";
+        toastText = document.createElement("span");
+        toastButton = document.createElement("button");
+        toastButton.type = "button";
+        toastButton.textContent = "Undo";
+        toastButton.style.cssText =
+          "margin-left:12px;padding:2px 10px;border:1px solid rgba(255,255,255,.7);border-radius:4px;background:transparent;" +
+          "color:#fff;font:inherit;cursor:pointer;pointer-events:auto;";
+        toastEl.appendChild(toastText);
+        toastEl.appendChild(toastButton);
         document.body.appendChild(toastEl);
       }
-      toastEl.textContent = text;
+      toastText.textContent = text;
+      toastButton.style.display = onUndo ? "" : "none";
+      toastButton.onclick = onUndo
+        ? function () {
+            toastEl.style.opacity = "0";
+            toastButton.style.display = "none";
+            onUndo();
+          }
+        : null;
       toastEl.style.background = isWarning ? "#9a6700" : "#1a7f37";
       toastEl.style.opacity = "1";
       clearTimeout(toast.timer);
       toast.timer = setTimeout(function () {
-        if (toastEl) toastEl.style.opacity = "0";
-      }, isWarning ? 7000 : 3500);
+        if (toastEl) {
+          toastEl.style.opacity = "0";
+          toastButton.style.display = "none";
+        }
+      }, onUndo ? 12000 : isWarning ? 7000 : 3500);
     } catch (e) {
       /* a toast must never break the page */
     }
@@ -200,19 +232,56 @@
     return String(a).replace(/\r\n/g, "\n").replace(/\s+$/, "") === String(b).replace(/\s+$/, "");
   }
 
+  var MAX_PASTES = 4; // the first one plus a few repeats while the site restores its own draft
   var startedAt = Date.now();
   var deadlineMs = 40000;
   var stuckChecks = 0;
-  var pasted = false;
+  var pasteCount = 0;
+  var previous = null; // what the editor held before the first paste, for Undo
+  var lastEditor = null;
   var warnedLanguage = "";
+  var stopped = false;
 
   function finish() {
+    stopped = true;
     clearInterval(timer);
+    document.removeEventListener("keydown", onUserInput, true);
+    document.removeEventListener("beforeinput", onUserInput, true);
+    document.removeEventListener("paste", onUserInput, true);
   }
 
+  function announce() {
+    var editor = lastEditor;
+    var before = previous;
+    var canUndo = editor && typeof before === "string" && !same(before, code);
+    toast("Code pasted from your editor", false, canUndo ? function () {
+      try {
+        editor.set(before);
+      } catch (e) {
+        /* the editor is gone: nothing to restore */
+      }
+    } : null);
+  }
+
+  /** The user started typing in the editor: whatever is there now is theirs, so stop touching it. */
+  function onUserInput(event) {
+    if (stopped || !event || !event.isTrusted || pasteCount === 0) return;
+    var target = event.target;
+    if (!target || typeof target.closest !== "function") return;
+    if (!target.closest(".monaco-editor, .ace_editor, .CodeMirror, .cm-editor, textarea")) return;
+    if (event.type === "keydown" && (event.ctrlKey || event.metaKey || event.altKey) && !/^(v|x|z|y)$/i.test(String(event.key))) return;
+    finish();
+    announce();
+  }
+  document.addEventListener("keydown", onUserInput, true);
+  document.addEventListener("beforeinput", onUserInput, true);
+  document.addEventListener("paste", onUserInput, true);
+
   function step() {
+    if (stopped) return;
     if (Date.now() - startedAt > deadlineMs) {
       finish();
+      if (pasteCount > 0) announce();
       return;
     }
     var editor;
@@ -244,24 +313,34 @@
         stuckChecks += 1;
         if (stuckChecks >= 6) {
           editor.set(code);
+          pasteCount += 1;
           finish();
-          toast("Code pasted from your editor");
+          toast("Code pasted from your editor (Ctrl+Z in the editor undoes it)");
         }
         return;
       }
-      if (same(editor.get(), code)) {
+      var current = editor.get();
+      if (same(current, code)) {
         // Sites restore their saved draft a moment after the editor mounts, so
         // only stop once the code has stayed put for a few checks.
         stuckChecks += 1;
         if (stuckChecks >= 4) {
           finish();
-          if (pasted) toast("Code pasted from your editor");
+          if (pasteCount > 0) announce();
         }
         return;
       }
       stuckChecks = 0;
+      if (pasteCount >= MAX_PASTES) {
+        // Something on the page keeps changing the editor: stop instead of fighting it.
+        finish();
+        toast("The page keeps changing the editor. Your code is on the clipboard: paste it with Ctrl+V.", true);
+        return;
+      }
+      if (pasteCount === 0) previous = current;
       editor.set(code);
-      pasted = true;
+      lastEditor = editor;
+      pasteCount += 1;
     } catch (e) {
       stuckChecks = 0;
     }

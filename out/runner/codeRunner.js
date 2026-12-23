@@ -39,6 +39,9 @@ exports.outputsMatch = outputsMatch;
 exports.cleanProgramOutput = cleanProgramOutput;
 exports.hasDriver = hasDriver;
 exports.readsTestCount = readsTestCount;
+exports.javaMainClass = javaMainClass;
+exports.needsTestCount = needsTestCount;
+exports.javaPublicClass = javaPublicClass;
 exports.legacyDisplayToStdin = legacyDisplayToStdin;
 const child_process_1 = require("child_process");
 const fs = __importStar(require("fs"));
@@ -84,13 +87,30 @@ function canonicalTokens(text) {
  * while drivers print for the judge ("1 2", "1" or "true", abc). Compare the
  * exact text first, then fall back to comparing the bare values.
  */
-function outputsMatch(actual, expected) {
-    const a = cleanProgramOutput(actual);
-    const e = normalizeOutput(expected);
-    if (a === e)
-        return true;
-    const at = canonicalTokens(a);
-    const et = canonicalTokens(e);
+/** Rows of a nested list written for humans, e.g. "[[1, 2], [3]]" -> ["1, 2", "3"]; null when it is not one. */
+function nestedRows(text) {
+    const t = normalizeOutput(text);
+    if (!/^\[\s*\[[\s\S]*\]\s*\]$/.test(t)) {
+        return null;
+    }
+    const rows = [];
+    let depth = 0;
+    let start = -1;
+    for (let i = 0; i < t.length; i++) {
+        if (t[i] === '[') {
+            depth += 1;
+            if (depth === 2)
+                start = i + 1;
+        }
+        else if (t[i] === ']') {
+            if (depth === 2 && start >= 0)
+                rows.push(t.slice(start, i));
+            depth -= 1;
+        }
+    }
+    return rows;
+}
+function tokensEqual(at, et) {
     if (at.length !== et.length)
         return false;
     for (let i = 0; i < at.length; i++) {
@@ -107,12 +127,58 @@ function outputsMatch(actual, expected) {
     }
     return true;
 }
-function runProcess(command, args, stdin, cwd, timeoutMs = RUN_TIMEOUT_MS) {
+/**
+ * Statement examples are written for humans ("[1, 2]", "true", "\"abc\"")
+ * while drivers print for the judge ("1 2", "1" or "true", abc). Compare the
+ * exact text first, then fall back to comparing the bare values.
+ */
+function outputsMatch(actual, expected) {
+    const a = cleanProgramOutput(actual);
+    const e = normalizeOutput(expected);
+    if (a === e)
+        return true;
+    // A list of rows printed one row per line must have the same rows, not just the same numbers.
+    const expectedRows = nestedRows(e);
+    const actualLines = a.split('\n').filter((line) => line.trim() !== '');
+    if (expectedRows && expectedRows.length > 1 && actualLines.length > 1 && !/[\[\]]/.test(a)) {
+        return expectedRows.length === actualLines.length &&
+            expectedRows.every((row, i) => tokensEqual(canonicalTokens(actualLines[i]), canonicalTokens(row)));
+    }
+    return tokensEqual(canonicalTokens(a), canonicalTokens(e));
+}
+/** Kills the process and everything it started (a wrapper script or launcher shim leaves the real program running otherwise). */
+function killProcessTree(child) {
+    try {
+        if (process.platform === 'win32') {
+            const killer = (0, child_process_1.spawn)('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+            killer.on('error', () => {
+                try {
+                    child.kill();
+                }
+                catch {
+                    // already gone
+                }
+            });
+        }
+        else {
+            process.kill(-child.pid, 'SIGKILL'); // the child leads its own process group (detached)
+        }
+    }
+    catch {
+        try {
+            child.kill('SIGKILL');
+        }
+        catch {
+            // already gone
+        }
+    }
+}
+function runProcess(command, args, stdin, cwd, timeoutMs = RUN_TIMEOUT_MS, env) {
     return new Promise((resolve) => {
         const started = Date.now();
         let child;
         try {
-            child = (0, child_process_1.spawn)(command, args, { cwd });
+            child = (0, child_process_1.spawn)(command, args, { cwd, env, detached: process.platform !== 'win32', windowsHide: true });
         }
         catch (err) {
             resolve({ stdout: '', stderr: String(err?.message ?? err), timedOut: false, exitCode: -1, durationMs: 0, spawnError: err });
@@ -123,24 +189,31 @@ function runProcess(command, args, stdin, cwd, timeoutMs = RUN_TIMEOUT_MS) {
         let timedOut = false;
         let spawnError;
         let settled = false;
+        let graceTimer;
         const finish = (exitCode, signal) => {
             if (settled)
                 return;
             settled = true;
             clearTimeout(timer);
+            clearTimeout(graceTimer);
             resolve({ stdout, stderr, timedOut, exitCode, signal, durationMs: Date.now() - started, spawnError });
         };
         const timer = setTimeout(() => {
             timedOut = true;
-            child.kill('SIGKILL');
+            killProcessTree(child);
+            // Don't wait for 'close' forever: a grandchild may still hold the pipes open.
+            graceTimer = setTimeout(() => finish(null, 'SIGKILL'), 1500);
         }, timeoutMs);
+        // Decode as a stream: a multi-byte character can be split between two chunks.
+        child.stdout.setEncoding('utf8');
+        child.stderr.setEncoding('utf8');
         child.stdout.on('data', (d) => {
             if (stdout.length < MAX_OUTPUT_CHARS)
-                stdout += d.toString();
+                stdout += d;
         });
         child.stderr.on('data', (d) => {
             if (stderr.length < MAX_OUTPUT_CHARS)
-                stderr += d.toString();
+                stderr += d;
         });
         child.on('error', (err) => {
             spawnError = err;
@@ -153,58 +226,91 @@ function runProcess(command, args, stdin, cwd, timeoutMs = RUN_TIMEOUT_MS) {
         child.stdin.end();
     });
 }
+/** Environment with `dir` in front of PATH (a MinGW g++ outside PATH needs its own folder to find its DLLs). */
+function envWithPathDir(dir) {
+    const env = { ...process.env };
+    const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+    env[key] = env[key] ? `${dir}${path.delimiter}${env[key]}` : dir;
+    return env;
+}
 /** Whether the file already contains the code that reads stdin and calls the solution. */
 function hasDriver(source, language) {
-    switch (language) {
-        case 'cpp':
-        case 'c':
-            return /\b(?:int|signed)\s+main\s*\(/.test(source);
-        case 'java':
-            return /\bstatic\s+void\s+main\s*\(/.test(source);
-        case 'csharp':
-            return /\bstatic\s+(?:async\s+)?(?:void|int|Task)\s+Main\s*\(/.test(source);
-        case 'python':
-            return /__name__\s*==\s*['"]__main__['"]/.test(source);
-        case 'javascript':
-            return /process\.stdin|require\(\s*['"](?:node:)?(?:readline|fs)['"]\s*\)/.test(source);
-        default:
-            return false;
-    }
-}
-/** Whether the driver starts by reading how many test cases follow. */
-function readsTestCount(source, language) {
     const src = String(source || '');
-    if (language === 'python') {
-        return /\b(?:t|tc|tt|T|test_?cases?)\s*=\s*int\s*\(\s*(?:input|sys\.stdin\.readline)\s*\(\s*\)/.test(src) ||
-            /for\s+\w+\s+in\s+range\s*\(\s*int\s*\(\s*input\s*\(\s*\)/.test(src);
+    // Templates written by this extension wrap the site's driver in these markers (some
+    // Python drivers have no __main__ guard, so the markers are the only sign).
+    if (/^[ \t]*(?:\/\/|#)[ \t]*\{[ \t]*Driver Code Starts/m.test(src)) {
+        return true;
     }
-    if (/\bwhile\s*\(\s*[A-Za-z_]\w*\s*--\s*(?:>\s*0\s*)?\)/.test(src))
-        return true;
-    if (/\bwhile\s*\(\s*--\s*[A-Za-z_]\w*\s*(?:>=\s*0\s*)?\)/.test(src))
-        return true;
-    if (/\bcin\s*>>\s*(?:t|tc|tt|test_?cases?)\b/i.test(src))
-        return true;
-    if (/\bscanf\s*\(\s*"\s*%d\s*"\s*,\s*&\s*(?:t|tc|tt|test_?cases?)\s*\)/i.test(src))
-        return true;
-    if (/\bstoi\s*\(\s*ts\s*\)/.test(src))
-        return true;
-    return false;
+    return (0, solutionFiles_1.hasEntryPoint)(src, language);
 }
-function javaMainClass(source) {
-    const classRe = /\bclass\s+([A-Za-z_]\w*)/g;
-    const mainIdx = source.search(/\bstatic\s+void\s+main\s*\(/);
-    let name = 'Main';
-    let m;
-    while ((m = classRe.exec(source)) !== null) {
-        if (mainIdx >= 0 && m.index > mainIdx)
-            break;
-        name = m[1];
+const TEST_COUNT_NAMES = '(?:t|tc|tt|tests?|test_?cases?)';
+/**
+ * Whether a hand-written main starts by reading how many test cases follow.
+ * Only looks at the main part and only at the usual variable names, so a
+ * `while (n--)` or `while (k--)` in the solution is not mistaken for it.
+ * (For the site's own drivers the API says whether there is a count.)
+ */
+function readsTestCount(source, language) {
+    const raw = String(source || '');
+    if (language === 'python') {
+        const guard = /^if\s+__name__\s*==\s*['"]__main__['"]\s*:/m.exec(raw);
+        let scope = guard ? raw.slice(guard.index) : raw;
+        // "if __name__ == '__main__': main()": the reading happens in that function
+        const called = guard ? /^\s+(\w+)\(\)\s*$/m.exec(scope) : null;
+        const body = called ? new RegExp(`^def\\s+${called[1]}\\s*\\([^)]*\\)\\s*:[^\\n]*\\n((?:[ \\t]+[^\\n]*\\n|[ \\t]*\\n)*)`, 'm').exec(raw) : null;
+        if (body)
+            scope = `${body[1]}\n${scope}`;
+        return new RegExp(`\\b${TEST_COUNT_NAMES}\\s*=\\s*int\\s*\\(\\s*(?:input|sys\\.stdin\\.readline)\\s*\\(\\s*\\)`, 'i').test(scope) ||
+            /for\s+\w+\s+in\s+range\s*\(\s*int\s*\(\s*(?:input|sys\.stdin\.readline)\s*\(\s*\)/.test(scope);
     }
-    return name;
+    const text = (0, solutionFiles_1.blankCommentsAndStrings)(raw, language);
+    let from = 0;
+    if (language === 'cpp' || language === 'c') {
+        from = Math.max(0, text.search(/\b(?:int|signed|int32_t|auto)\s+main\s*\(/));
+    }
+    else if (language === 'java') {
+        from = Math.max(0, text.search(/\bstatic\s+void\s+main\s*\(/));
+    }
+    const src = text.slice(from);
+    const N = TEST_COUNT_NAMES;
+    return new RegExp(`\\bwhile\\s*\\(\\s*${N}\\s*--`, 'i').test(src) ||
+        new RegExp(`\\bwhile\\s*\\(\\s*--\\s*${N}\\b`, 'i').test(src) ||
+        new RegExp(`\\bcin\\s*>>\\s*${N}\\b`, 'i').test(src) ||
+        new RegExp(`\\bscanf\\s*\\(\\s*"[^"]*"\\s*,\\s*&\\s*${N}\\s*\\)`, 'i').test(src) ||
+        new RegExp(`\\b${N}\\s*=\\s*(?:Integer\\.parseInt|Number|parseInt|\\w+\\.nextInt)\\s*\\(`, 'i').test(src) ||
+        new RegExp(`;\\s*\\w+\\s*<\\s*${N}\\s*;`, 'i').test(src) ||
+        /\bstoi\s*\(\s*ts\s*\)/.test(src);
+}
+/**
+ * Whether the program expects the number of test cases on the first line.
+ * The site's driver (added by the runner, or already in the file) reads one
+ * exactly when the API says so; only a hand-written main is judged by its code.
+ */
+function needsTestCount(original, language, problem, fromHarness) {
+    const harness = (0, solutionFiles_1.usableHarness)(problem, language);
+    const siteDriver = Boolean(fromHarness) ||
+        /^[ \t]*(?:\/\/|#)[ \t]*\{[ \t]*Driver Code Starts/m.test(original) ||
+        Boolean(harness && (0, solutionFiles_1.containsHarnessTail)(original, harness, language));
+    if (siteDriver && typeof problem?.multipleTestcase === 'boolean') {
+        return problem.multipleTestcase;
+    }
+    if (fromHarness) {
+        return true;
+    }
+    return readsTestCount(original, language);
+}
+/** The top-level class whose body holds `static void main` (comments and nested classes don't count). */
+function javaMainClass(source) {
+    const text = (0, solutionFiles_1.blankCommentsAndStrings)(source);
+    const mainIdx = text.search(/\bstatic\s+void\s+main\s*\(/);
+    const classes = (0, solutionFiles_1.topLevelClasses)(source);
+    const owner = mainIdx >= 0 ? classes.find((c) => mainIdx >= c.start && mainIdx < c.end) : undefined;
+    return owner?.name ?? classes[0]?.name ?? 'Main';
 }
 function javaPublicClass(source) {
-    const m = /\bpublic\s+(?:final\s+|abstract\s+)*class\s+([A-Za-z_]\w*)/.exec(source);
-    return m ? m[1] : undefined;
+    const text = (0, solutionFiles_1.blankCommentsAndStrings)(source);
+    const cls = (0, solutionFiles_1.topLevelClasses)(source).find((c) => /^\s*public\b/.test(text.slice(c.start, c.end).split('{')[0]));
+    return cls?.name;
 }
 /**
  * Runs the solution against test cases. Each case is
@@ -228,7 +334,7 @@ async function runCases(sourcePath, language, problem, cases) {
     let runCommand = { command: '', args: [] };
     try {
         const original = await fs.promises.readFile(sourcePath, 'utf-8');
-        const harness = problem?.testHarness?.[language];
+        const harness = (0, solutionFiles_1.usableHarness)(problem, language);
         const fileHasDriver = hasDriver(original, language);
         let source = original;
         let fromHarness = false;
@@ -242,11 +348,11 @@ async function runCases(sourcePath, language, problem, cases) {
                 compileError: 'This file has no main() and GfG did not provide a driver for this problem, so there is nothing to run. Add a main() that reads the input and calls your solution.'
             };
         }
-        const wantsCount = fromHarness
-            ? problem?.multipleTestcase !== false
-            : readsTestCount(original, language);
+        const wantsCount = needsTestCount(original, language, problem, fromHarness);
         let executableSourcePath = sourcePath;
         if (language === 'java') {
+            // An import typed next to the solution sits below the driver's classes; javac needs it on top.
+            source = (0, solutionFiles_1.hoistJavaImports)(source);
             const fileName = `${javaPublicClass(source) ?? path.basename(sourcePath, '.java')}.java`;
             executableSourcePath = path.join(tmpDir, fileName);
             await fs.promises.writeFile(executableSourcePath, source, 'utf-8');
@@ -256,9 +362,12 @@ async function runCases(sourcePath, language, problem, cases) {
             await fs.promises.writeFile(executableSourcePath, source, 'utf-8');
         }
         const compileStep = config.compile(executableSourcePath, tmpDir);
+        // A compiler given by full path (e.g. C:\msys64\ucrt64\bin\g++.exe) is usually not on PATH,
+        // and neither are the runtime DLLs the compiled program needs.
+        const env = compileStep && path.isAbsolute(compileStep.command) ? envWithPathDir(path.dirname(compileStep.command)) : undefined;
         if (compileStep) {
             runCommand = { command: compileStep.command, args: compileStep.args };
-            const compileResult = await runProcess(compileStep.command, compileStep.args, '', tmpDir, COMPILE_TIMEOUT_MS);
+            const compileResult = await runProcess(compileStep.command, compileStep.args, '', tmpDir, COMPILE_TIMEOUT_MS, env);
             if (compileResult.spawnError?.code === 'ENOENT') {
                 throw compileResult.spawnError;
             }
@@ -298,7 +407,7 @@ async function runCases(sourcePath, language, problem, cases) {
             }
             const body = testCase.stdin.replace(/\r\n/g, '\n').replace(/\s+$/, '');
             const stdin = `${wantsCount ? '1\n' : ''}${body}\n`;
-            const run = await runProcess(runCommand.command, runCommand.args, stdin, tmpDir);
+            const run = await runProcess(runCommand.command, runCommand.args, stdin, tmpDir, RUN_TIMEOUT_MS, env);
             if (run.spawnError?.code === 'ENOENT') {
                 throw run.spawnError;
             }

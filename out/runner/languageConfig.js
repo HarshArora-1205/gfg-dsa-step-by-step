@@ -90,7 +90,7 @@ function getLanguageConfig(language) {
         case 'python':
             return {
                 compile: () => null,
-                run: (sourcePath) => ({ command: getOverride('python') ?? 'python3', args: [sourcePath] })
+                run: (sourcePath) => ({ command: getOverride('python') ?? (process.platform === 'win32' ? 'python' : 'python3'), args: [sourcePath] })
             };
         case 'javascript':
             return {

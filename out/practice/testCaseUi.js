@@ -64,6 +64,7 @@ function testCaseClient(init) {
   var results = {};
   var running = {};
   var compileError = "";
+  var discardRun = false; // the list changed during a run: its results no longer line up
   var root = document.getElementById("tc-root");
   var saveTimer = null;
   if (!root) return;
@@ -198,7 +199,9 @@ function testCaseClient(init) {
       row.appendChild(el("button", { type: "button", class: "secondary", text: "▶▶ Run all cases", disabled: anyRunning, onclick: function () { run(allIndices()); } }));
       if (cases.length > 1) {
         row.appendChild(el("button", { type: "button", class: "secondary", text: "Delete case", onclick: function () {
-          cases.splice(active, 1); results = {}; compileError = ""; flushSave(); render();
+          // Results of a run still in progress are numbered for the old list: drop them when they arrive.
+          if (Object.keys(running).length) discardRun = true;
+          cases.splice(active, 1); results = {}; running = {}; compileError = ""; flushSave(); render();
         } }));
       }
       row.appendChild(el("button", { type: "button", class: "secondary", text: "Reset to examples", title: "Discard edits and custom cases", onclick: function () {
@@ -218,6 +221,7 @@ function testCaseClient(init) {
     var msg = event.data;
     if (!msg || typeof msg.type !== "string") return;
     if (msg.type === "cases:running") {
+      discardRun = false;
       (msg.indices || []).forEach(function (i) { running[i] = true; delete results[i]; });
       compileError = "";
       render();
@@ -225,6 +229,7 @@ function testCaseClient(init) {
       var report = msg.report || {};
       var indices = Array.isArray(msg.indices) ? msg.indices : (report.results || []).map(function (_, i) { return i; });
       running = {};
+      if (discardRun) { discardRun = false; render(); return; }
       compileError = report.compileError ? String(report.compileError) : "";
       (report.results || []).forEach(function (r, k) { if (indices[k] !== undefined) results[indices[k]] = r; });
       if (!compileError) {
@@ -236,6 +241,7 @@ function testCaseClient(init) {
       cases = (msg.cases || []).map(function (c) { return normalizeCase(c); });
       if (msg.labels !== undefined) labels = Array.isArray(msg.labels) && msg.labels.length ? msg.labels : null;
       if (msg.hints) hints = msg.hints;
+      if (Object.keys(running).length) discardRun = true;
       results = {}; running = {}; compileError = ""; active = 0;
       render();
     } else if (msg.type === "cases:rawValue") {

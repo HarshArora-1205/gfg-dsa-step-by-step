@@ -136,6 +136,9 @@ async function resolveLanguage(problem, progress) {
     const remembered = progress.get(problem.id).lastLanguage;
     if (remembered && available.includes(remembered))
         return remembered;
+    // A language the site does not list for this problem (e.g. C) still opens if the user already has that file.
+    if (remembered && await (0, solutionFiles_1.existingSolutionPath)(problem, remembered))
+        return remembered;
     const preferred = vscode.workspace.getConfiguration('gfgPractice').get('defaultLanguage', 'cpp');
     return available.includes(preferred) ? preferred : available[0];
 }
@@ -212,6 +215,22 @@ async function openProblem(deps, summary) {
         vscode.window.showErrorMessage(`GfG DSA: could not open "${summary.title}" — ${err?.message ?? err}`);
     }
 }
+/**
+ * The problem with the site's starter code and driver for every language.
+ * A detail cached by an older version only has what was scraped for one
+ * language; creating another language's file from it would leave a stub.
+ */
+async function currentDetail(deps, problem) {
+    if (problem.apiVersion === gfgApi_1.API_DETAIL_VERSION) {
+        return problem;
+    }
+    try {
+        return await getProblemDetailCached(deps, problem, { quiet: true });
+    }
+    catch {
+        return problem;
+    }
+}
 async function showProblem(deps, detail, language) {
     const filePath = await (0, solutionFiles_1.ensureSolutionFile)(detail, language);
     deps.registry.register({ problem: detail, language, filePath });
@@ -235,9 +254,16 @@ function tryRegisterOpenFile(deps, filePath) {
         return known;
     }
     const language = EXT_TO_LANGUAGE[path.extname(filePath).toLowerCase()];
-    const problemId = path.basename(path.dirname(filePath));
+    const folderName = path.basename(path.dirname(filePath));
+    // Problem ids are lower-case; on Windows and macOS the same folder can be reached in any letter case.
+    const ids = folderName === folderName.toLowerCase() ? [folderName] : [folderName, folderName.toLowerCase()];
     // Without a cached detail the sidebar summary is enough: the first run loads the rest.
-    const detail = deps.cache.getProblemDetail(problemId) ?? deps.cache.findLoadedProblemSummary(problemId);
+    let detail;
+    for (const id of ids) {
+        detail = deps.cache.getProblemDetail(id) ?? deps.cache.findLoadedProblemSummary(id);
+        if (detail)
+            break;
+    }
     if (!language || !detail) {
         return undefined;
     }
@@ -295,19 +321,36 @@ function sanitizeCases(problem, rawCases) {
         };
     });
 }
+/**
+ * Saved cases are stored as { v, cases }, v being the detail format they were
+ * edited against. When the problem detail has been re-read in a newer format,
+ * its examples are the fresh ones again and only cases the user added are kept.
+ */
 function getCases(deps, problem) {
     const saved = deps.context.globalState.get(CASES_KEY, {})[problem.id];
-    const cases = sanitizeCases(problem, saved);
-    return cases && cases.length ? cases : defaultCases(problem);
+    const stored = Array.isArray(saved) ? { v: undefined, cases: saved } : saved;
+    const cases = sanitizeCases(problem, stored?.cases);
+    if (!cases || !cases.length) {
+        return defaultCases(problem);
+    }
+    if (stored.v === (problem.apiVersion ?? 0)) {
+        return cases;
+    }
+    return [...defaultCases(problem), ...cases.filter((c) => c.custom)].slice(0, 30);
 }
 async function saveCases(deps, problem, cases) {
     const all = { ...deps.context.globalState.get(CASES_KEY, {}) };
     const clean = sanitizeCases(problem, cases);
-    if (clean && clean.length) {
-        all[problem.id] = clean;
+    // Unedited examples are not stored, so they keep following the problem detail.
+    const untouched = clean && JSON.stringify(clean) === JSON.stringify(sanitizeCases(problem, defaultCases(problem)));
+    if (clean && clean.length && !untouched) {
+        all[problem.id] = { v: problem.apiVersion ?? 0, cases: clean };
+    }
+    else if (problem.id in all) {
+        delete all[problem.id];
     }
     else {
-        delete all[problem.id];
+        return;
     }
     await deps.context.globalState.update(CASES_KEY, all);
 }
@@ -316,7 +359,11 @@ function caseToRunnable(problem, testCase) {
     const format = problem?.inputFormat;
     if (testCase.mode === 'args' && format) {
         const args = format.labels.map((_, i) => String(testCase.args?.[i] ?? ''));
-        const filled = args.some((a) => a.trim() !== '');
+        // All boxes empty normally means "not filled in yet"; for a lone string argument of an
+        // example (or a case with an expected output) the empty string is the input.
+        const blankIsInput = format.datatypes.every((d) => /^(STRING|CHAR|CHARACTER)$/i.test(d || '')) &&
+            Boolean(testCase.display || String(testCase.expected ?? '').trim());
+        const filled = args.some((a) => a.trim() !== '') || blankIsInput;
         return {
             stdin: filled ? (0, gfgApi_1.argsToStdin)(args, format) : undefined,
             input: format.labels.map((label, i) => `${label} = ${args[i]}`).join('\n'),
@@ -352,7 +399,10 @@ function pushStateToPanels(deps) {
 // ---------------------------------------------------------------------------
 async function setSolved(deps, problem, solved) {
     if (solved) {
-        await deps.progress.markSolved(problem.id);
+        // Solving it again keeps the first solved date, but still counts for a running session.
+        if (deps.progress.getStatus(problem.id) !== 'solved') {
+            await deps.progress.markSolved(problem.id);
+        }
         deps.tracker?.markSolved(problem.id, problem.title);
     }
     else {
@@ -416,15 +466,21 @@ async function handlePanelAction(deps, problem, language, filePath, action) {
             await deps.progress.setFavorite(summaryOf(problem), !deps.progress.isFavorite(problem.id));
             break;
         case 'toggleTimer':
-            deps.tracker?.setActiveProblem({ id: problem.id, title: problem.title });
-            deps.tracker?.togglePause();
+            // Clicking the badge of a problem that is not being timed switches the clock to it;
+            // only the active problem's badge pauses and resumes.
+            if (deps.tracker?.active?.id === problem.id) {
+                deps.tracker.togglePause();
+            }
+            else {
+                deps.tracker?.setActiveProblem({ id: problem.id, title: problem.title });
+            }
             break;
         case 'sessionMenu':
             await vscode.commands.executeCommand('gfgPractice.sessionMenu');
             break;
         case 'pickLanguage':
             if (action.language && action.language !== language && languagesFor(problem).some((l) => l.id === action.language)) {
-                await showProblem(deps, problem, action.language);
+                await showProblem(deps, await currentDetail(deps, problem), action.language);
             }
             break;
         default:
@@ -471,7 +527,10 @@ async function runAndReport(deps, problem, language, filePath, options) {
     const checked = report.results.filter((r) => r.hasExpected && !r.skipped).length;
     const autoMark = vscode.workspace.getConfiguration('gfgPractice').get('autoMarkSolved', true);
     if (total > 0 && passed === total) {
-        if (autoMark && ranEverything && checked > 0 && deps.progress.getStatus(problem.id) !== 'solved') {
+        // A program that printed nothing "matches" an expected empty list; that is not proof enough to mark it.
+        const silent = report.results.some((r) => r.hasExpected && !String(r.actualOutput ?? '').trim());
+        // setSolved also counts the problem in a running session, so it runs for an already-solved problem too.
+        if (autoMark && ranEverything && checked > 0 && !silent) {
             await setSolved(deps, problem, true);
         }
         vscode.window.showInformationMessage(checked > 0 ? `✓ All ${total} case(s) passed!` : `Ran ${total} case(s). Add an expected output to have them checked.`);
@@ -544,6 +603,6 @@ async function pickLanguageCommand(deps, arg) {
     const picked = await vscode.window.showQuickPick(languagesFor(resolved.problem).map((l) => ({ label: l.label, description: l.id === resolved.language ? 'current' : undefined, id: l.id })), { placeHolder: 'Choose language for this problem' });
     if (!picked)
         return;
-    await showProblem(deps, resolved.problem, picked.id);
+    await showProblem(deps, await currentDetail(deps, resolved.problem), picked.id);
 }
 //# sourceMappingURL=commands.js.map

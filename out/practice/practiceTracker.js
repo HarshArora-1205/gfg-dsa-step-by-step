@@ -95,6 +95,8 @@ class PracticeTracker {
     this.lastActivityAt = this.now();
     this.lastPersistAt = this.now();
     this.dirty = false;
+    this.changedIds = new Set(); // problems whose time changed in this window since the last save
+    this.previousActive = null; // problem that just stopped being timed; reported once in the next snapshot
     this.listeners = new Set();
     this.disposables = [];
 
@@ -151,6 +153,7 @@ class PracticeTracker {
       if (next) this.active.title = next.title;
       return;
     }
+    if (this.active) this.previousActive = this.active.id;
     this.active = next;
     this.paused = false;
     this.autoPaused = false;
@@ -159,10 +162,16 @@ class PracticeTracker {
       const entry = this.times[next.id] || { seconds: 0 };
       entry.title = next.title;
       this.times[next.id] = entry;
-      this.dirty = true;
+      this.touch(next.id);
     }
     this.render();
     this.emit();
+  }
+
+  /** Marks a problem's time entry as changed here, so the next save writes it. */
+  touch(problemId) {
+    this.changedIds.add(String(problemId));
+    this.dirty = true;
   }
 
   getSeconds(problemId) {
@@ -205,7 +214,7 @@ class PracticeTracker {
     entry.seconds = 0;
     delete entry.solvedSeconds;
     this.times[this.active.id] = entry;
-    this.dirty = true;
+    this.touch(this.active.id);
     this.lastTickAt = this.now();
     this.persist();
     this.render();
@@ -217,6 +226,7 @@ class PracticeTracker {
     const now = this.now();
     const delta = now - this.lastTickAt;
     this.lastTickAt = now;
+    this.adoptStoredSession();
     if (this.active && this.timerEnabled && !this.paused && !this.autoPaused && delta > 0) {
       const idleMs = Math.max(1, Number(this.config("timer.idleMinutes", 5)) || 5) * 60000;
       if (now - this.lastActivityAt > idleMs) {
@@ -225,7 +235,7 @@ class PracticeTracker {
         const entry = this.times[this.active.id] || { seconds: 0, title: this.active.title };
         entry.seconds = (entry.seconds || 0) + Math.min(delta, MAX_TICK_GAP_MS) / 1000;
         this.times[this.active.id] = entry;
-        this.dirty = true;
+        this.touch(this.active.id);
       }
     }
     this.checkSessionEvents(now);
@@ -249,11 +259,13 @@ class PracticeTracker {
       entry.solvedAt = this.now();
     }
     this.times[id] = entry;
+    let sessionChanged = false;
     if (this.session && !this.session.solved.some((s) => s.id === id)) {
       this.session.solved.push({ id, title: entry.title || id, at: this.now(), seconds: Math.floor(entry.seconds || 0) });
+      sessionChanged = true;
     }
-    this.dirty = true;
-    this.persist();
+    this.touch(id);
+    this.persist(sessionChanged);
     this.checkSessionEvents(this.now());
     this.render();
     this.emit();
@@ -271,8 +283,8 @@ class PracticeTracker {
       this.session.solved = this.session.solved.filter((s) => s.id !== id);
       if (this.session.solved.length < this.session.target) this.session.targetNotified = false;
     }
-    this.dirty = true;
-    this.persist();
+    this.touch(id);
+    this.persist(Boolean(this.session));
     this.render();
     this.emit();
   }
@@ -344,7 +356,9 @@ class PracticeTracker {
 
   extendSession(minutes) {
     if (!this.session) return;
-    this.session.durationSec += Math.round(minutes * 60);
+    // After the time has run out the extra minutes count from now, not from the old end.
+    const elapsedSec = Math.round((this.now() - this.session.startedAt) / 1000);
+    this.session.durationSec = Math.max(this.session.durationSec, elapsedSec) + Math.round(minutes * 60);
     this.session.timeUpNotified = false;
     this.persist(true);
     this.render();
@@ -356,7 +370,8 @@ class PracticeTracker {
       return null;
     }
     const s = this.session;
-    const elapsedSec = Math.min((this.now() - s.startedAt) / 1000, Math.max(s.durationSec, (this.now() - s.startedAt) / 1000));
+    // A session left open (overnight, say) is reported as its planned length, not as the wall-clock gap.
+    const elapsedSec = Math.max(0, Math.min((this.now() - s.startedAt) / 1000, s.durationSec));
     const record = {
       id: s.id,
       startedAt: s.startedAt,
@@ -369,8 +384,8 @@ class PracticeTracker {
     };
     const history = [...(this.context.globalState.get(this.keys.history) || []), record].slice(-HISTORY_LIMIT);
     this.session = null;
+    this.persist(true); // before any await: a tick in between must not pick the old session up again
     await this.context.globalState.update(this.keys.history, history);
-    this.persist(true);
     this.render();
     this.emit();
     if (!silent) {
@@ -397,7 +412,8 @@ class PracticeTracker {
           "Keep going"
         )
         .then((choice) => {
-          if (choice === "End session") this.endSession("target-reached");
+          // The notification can be answered much later; only act if it is still about the running session.
+          if (choice === "End session" && this.session && this.session.id === s.id) this.endSession("target-reached");
         });
     } else if (pace.timeUp && !pace.done && !s.timeUpNotified) {
       s.timeUpNotified = true;
@@ -409,6 +425,7 @@ class PracticeTracker {
           "End session"
         )
         .then((choice) => {
+          if (!this.session || this.session.id !== s.id) return;
           if (choice === "Extend 15 min") this.extendSession(15);
           else if (choice === "End session") this.endSession("time-up");
         });
@@ -530,7 +547,11 @@ class PracticeTracker {
   }
 
   snapshot() {
+    const previousId = this.previousActive && (!this.active || this.previousActive !== this.active.id) ? this.previousActive : null;
     return {
+      // set once after the timed problem changed, so its panel can show the clock as stopped
+      previousId,
+      previousSeconds: previousId ? this.getSeconds(previousId) : 0,
       activeId: this.active ? this.active.id : null,
       seconds: this.active ? this.getSeconds(this.active.id) : 0,
       running: this.isRunning(),
@@ -544,6 +565,7 @@ class PracticeTracker {
   emit() {
     if (!this.listeners.size) return;
     const snap = this.snapshot();
+    this.previousActive = null;
     for (const listener of this.listeners) {
       try {
         listener(snap);
@@ -553,18 +575,41 @@ class PracticeTracker {
     }
   }
 
+  /**
+   * The session is shared by every window of the editor. Each change is saved
+   * at once, so what is stored is the truth: pick up a session another window
+   * started, changed or ended.
+   */
+  adoptStoredSession() {
+    const stored = this.context.globalState.get(this.keys.session) || null;
+    if (stored === this.session) return;
+    if (JSON.stringify(stored) !== JSON.stringify(this.session)) this.session = stored;
+  }
+
+  /**
+   * Saves the times this window changed on top of what is stored (another
+   * window may have timed other problems meanwhile), and the session only
+   * when this window just changed it.
+   */
   persist(sessionToo = false) {
     this.lastPersistAt = this.now();
     this.dirty = false;
-    void this.context.globalState.update(this.keys.times, this.times);
-    if (sessionToo || this.session) {
+    const merged = { ...(this.context.globalState.get(this.keys.times) || {}) };
+    for (const id of this.changedIds) {
+      if (this.times[id]) merged[id] = this.times[id];
+      else delete merged[id];
+    }
+    this.changedIds.clear();
+    this.times = merged;
+    void this.context.globalState.update(this.keys.times, merged);
+    if (sessionToo) {
       void this.context.globalState.update(this.keys.session, this.session);
     }
   }
 
   dispose() {
     this.tick();
-    this.persist(true);
+    this.persist(false);
     for (const d of this.disposables) {
       try {
         d.dispose();

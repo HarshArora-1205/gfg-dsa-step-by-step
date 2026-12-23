@@ -152,7 +152,7 @@ class ProblemTreeProvider {
         if (!element) {
             const topics = this.cache.getTopics();
             if (!topics || topics.length === 0) {
-                return [new MessageTreeItem('Run "CPP: Refresh Topic List" to get started', 'cloud-download')];
+                return [new MessageTreeItem('Run "GFG: Refresh Topic List" to get started', 'cloud-download')];
             }
             const orderedTopics = (0, topicScraper_1.orderAndMergeTopics)(topics);
             const favoriteCount = typeof this.progress.favorites === 'function' ? this.progress.favorites().length : 0;
@@ -192,11 +192,11 @@ class ProblemTreeProvider {
         if (!problems) {
             const ttlHours = vscode.workspace.getConfiguration('gfgPractice').get('problemCacheTtlHours', 24);
             const maxPages = vscode.workspace.getConfiguration('gfgPractice').get('maxPagesPerTopic', 15);
-            vscode.window.setStatusBarMessage(`$(sync~spin) CPP Practice: loading "${topic.name}"...`, 4000);
+            vscode.window.setStatusBarMessage(`$(sync~spin) GfG DSA: loading "${topic.name}"...`, 4000);
             try {
                 const result = await (0, problemListScraper_1.fetchProblemsForTopic)(topic.name, maxPages, topic.problemCount);
                 if (result.warning) {
-                    vscode.window.showWarningMessage(`CPP Practice (${topic.name}): ${result.warning}`);
+                    vscode.window.showWarningMessage(`GfG DSA (${topic.name}): ${result.warning}`);
                 }
                 problems = result.problems;
                 await this.cache.setProblemsForTopic(topic.name, problems);

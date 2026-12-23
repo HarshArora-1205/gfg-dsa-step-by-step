@@ -21,7 +21,7 @@ exports.siteLanguageId = siteLanguageId;
 
 const ARG_SEPARATOR = '&!//!&';
 /** Bump when the shape of an API-built detail changes, so cached ones get rebuilt. */
-exports.API_DETAIL_VERSION = 2;
+exports.API_DETAIL_VERSION = 3;
 
 /** Site language key -> the id this extension uses. */
 const SITE_TO_LOCAL_LANG = { cpp: 'cpp', java: 'java', python3: 'python', python: 'python', javascript: 'javascript', c: 'c', csharp: 'csharp' };
@@ -204,9 +204,14 @@ function isListLike(datatype) {
     return /ARRAY|LIST|TREE|NODE|VECTOR|STACK|QUEUE/.test(d);
 }
 
-function looksCompatible(value, datatype) {
+/** "{1, 2, 3}" (C-style, used in some statements) -> "[1, 2, 3]". */
+function bracesToBrackets(value) {
     const v = String(value ?? '').trim();
+    return /^\{[\s\S]*\}$/.test(v) && !/:/.test(v) ? v.replace(/\{/g, '[').replace(/\}/g, ']') : v;
+}
+function looksCompatible(value, datatype) {
     const d = String(datatype || '').toUpperCase();
+    const v = isTwoDimensional(d) || isListLike(d) ? bracesToBrackets(value) : String(value ?? '').trim();
     if (!d) {
         return true;
     }
@@ -224,12 +229,6 @@ function looksCompatible(value, datatype) {
     }
     return true;
 }
-
-/**
- * Maps an example's display text onto the function's arguments, in argument
- * order. Returns null when it can't be done confidently - the caller then
- * leaves the example display-only rather than feeding the program garbage.
- */
 function parseDisplayInput(inputText, inputFormat) {
     const names = inputFormat?.names || [];
     const datatypes = inputFormat?.datatypes || [];
@@ -270,9 +269,52 @@ function parseDisplayInput(inputText, inputFormat) {
 }
 
 /** One argument's display value -> the line(s) the site's driver reads for it. */
-function valueToStdin(value, datatype) {
+/** Inner lists of "[[1, 2], [3]]" -> [["1", "2"], ["3"]]; null when the text is not a list of lists. */
+function splitNestedRows(text) {
+    const t = String(text || '').trim();
+    if (!/^\[\s*\[[\s\S]*\]\s*\]$/.test(t)) {
+        return null;
+    }
+    const rows = [];
+    let depth = 0;
+    let start = -1;
+    for (let i = 0; i < t.length; i++) {
+        if (t[i] === '[') {
+            depth += 1;
+            if (depth === 2)
+                start = i + 1;
+            else if (depth > 2)
+                return null;
+        }
+        else if (t[i] === ']') {
+            if (depth === 2 && start >= 0) {
+                const inner = t.slice(start, i).trim();
+                rows.push(inner ? inner.split(',').map((part) => stripOuterQuotes(part)) : []);
+            }
+            depth -= 1;
+        }
+    }
+    return rows;
+}
+/**
+ * One argument as the judge reads it. `rowStyle` is how the site's own test
+ * case writes a 2D argument when that is plain rows instead of "[[..], [..]]":
+ * 'rows' (cells separated by spaces) or 'rows-joined' (a row is one word).
+ */
+function valueToStdin(value, datatype, rowStyle) {
     let v = String(value ?? '').replace(/\r\n/g, '\n').trim();
+    if (isTwoDimensional(datatype)) {
+        v = bracesToBrackets(v);
+        if (rowStyle) {
+            const rows = splitNestedRows(v);
+            if (rows) {
+                return rows.map((cells) => cells.join(rowStyle === 'rows-joined' ? '' : ' ')).join('\n');
+            }
+        }
+        return v;
+    }
     if (isListLike(datatype)) {
+        v = bracesToBrackets(v);
         const flatBracket = /^\[[^\[\]]*\]$/.test(v);
         if (flatBracket || /->/.test(v)) {
             v = v
@@ -292,10 +334,10 @@ function valueToStdin(value, datatype) {
     return v;
 }
 
-/** The stdin body for one test case (without the leading test count). */
 function argsToStdin(values, inputFormat) {
     const datatypes = inputFormat?.datatypes || [];
-    return (values || []).map((v, i) => valueToStdin(v, datatypes[i])).join('\n');
+    const rowStyles = inputFormat?.rowStyles || [];
+    return (values || []).map((v, i) => valueToStdin(v, datatypes[i], rowStyles[i])).join('\n');
 }
 
 function splitArgs(joined) {
@@ -353,6 +395,17 @@ function buildDetailFromApiResult(result, slug, url, sanitizeHtml) {
     const multipleTestcase = result?.multiple_testcase === undefined ? true : Boolean(result.multiple_testcase);
     const statementHtml = String(result?.problem_question || '');
     const judgeLines = splitArgs(result?.test_cases);
+    if (inputFormat && judgeLines.length === datatypes.length) {
+        // Most 2D arguments are given to the judge as "[[1, 2], [3, 4]]", a few as plain rows.
+        const rowStyles = datatypes.map((d, i) => {
+            const line = String(judgeLines[i] ?? '').trim();
+            if (!isTwoDimensional(d) || !line || /^\[/.test(line))
+                return null;
+            return /[ \t]/.test(line) ? 'rows' : 'rows-joined';
+        });
+        if (rowStyles.some(Boolean))
+            inputFormat.rowStyles = rowStyles;
+    }
     const displayArgs = splitArgs(extra.input);
     const defaultCase = judgeLines.length
         ? {

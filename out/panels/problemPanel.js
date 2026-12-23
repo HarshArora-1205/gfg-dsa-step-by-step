@@ -67,6 +67,10 @@ class ProblemPanelManager {
     }
     /** Timer tick for whichever panel shows the active problem. */
     postTick(snapshot) {
+        if (snapshot?.previousId) {
+            // the clock moved to another problem: this panel's badge stops
+            this.post(snapshot.previousId, { type: 'tick', seconds: snapshot.previousSeconds, running: false, timerEnabled: snapshot.timerEnabled });
+        }
         if (!snapshot || !snapshot.activeId)
             return;
         this.post(snapshot.activeId, { type: 'tick', seconds: snapshot.seconds, running: snapshot.running, timerEnabled: snapshot.timerEnabled });

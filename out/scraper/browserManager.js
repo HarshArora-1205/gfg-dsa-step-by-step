@@ -73,7 +73,7 @@ function expandWindowsEnvVars(p) {
 }
 class ChromeNotFoundError extends Error {
     constructor() {
-        super('CPP Practice: could not find an installed Chrome/Edge/Chromium browser. ' +
+        super('GfG DSA: could not find an installed Chrome/Edge/Chromium browser. ' +
             'Install one, or set "gfgPractice.chromeExecutablePath" in Settings to its executable path.');
     }
 }
