@@ -8,14 +8,16 @@ exports.LANGUAGE_LABELS = {
     java: 'Java',
     python: 'Python',
     javascript: 'JavaScript',
-    c: 'C'
+    c: 'C',
+    csharp: 'C#'
 };
 exports.LANGUAGE_FILE_EXT = {
     cpp: 'cpp',
     java: 'java',
     python: 'py',
     javascript: 'js',
-    c: 'c'
+    c: 'c',
+    csharp: 'cs'
 };
 function emptyFilterState() {
     return {

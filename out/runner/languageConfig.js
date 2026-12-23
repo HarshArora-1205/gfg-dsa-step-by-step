@@ -45,6 +45,8 @@ function getCompiler(key) {
     const override = getOverride(key);
     if (override)
         return override;
+    if (process.platform !== 'win32')
+        return key === 'cpp' ? 'g++' : 'gcc';
     const executable = key === 'cpp' ? 'g++.exe' : 'gcc.exe';
     const candidates = [
         path.join('C:\\MinGW\\bin', executable),
@@ -94,6 +96,11 @@ function getLanguageConfig(language) {
             return {
                 compile: () => null,
                 run: (sourcePath) => ({ command: getOverride('javascript') ?? 'node', args: [sourcePath] })
+            };
+        default:
+            return {
+                compile: () => null,
+                run: (sourcePath) => ({ command: getOverride(language) ?? language, args: [sourcePath] })
             };
     }
 }
