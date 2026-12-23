@@ -4,6 +4,7 @@ exports.ProblemPanelManager = void 0;
 const vscode = require("vscode");
 const crypto = require("crypto");
 const { renderTestCases, scriptJson } = require("../practice/testCaseUi");
+const leetcodeMapper_1 = require("../runner/leetcodeMapper");
 /**
  * Keeps at most one Webview panel open per problem id, and lets the rest
  * of the extension push run results into an already-open panel instead
@@ -87,6 +88,10 @@ class ProblemPanelManager {
         const description = String(problem.descriptionHtml || '');
         const fromApi = Boolean(problem.apiVersion);
         const showConstraints = problem.constraints && !/constraints?\s*:?/i.test(description.replace(/<[^>]+>/g, ' '));
+        const lcMatch = (0, leetcodeMapper_1.findLeetCodeMatch)(problem);
+        const lcBadgeHtml = lcMatch
+            ? `<a class="badge" href="${escapeHtml(lcMatch.url)}" style="text-decoration:none;">LeetCode ${lcMatch.id ? '#' + escapeHtml(lcMatch.id) + ': ' : ''}${escapeHtml(lcMatch.title)} ↗</a>`
+            : '';
         const samplesHtml = samples
             .map((s, i) => `
         <div class="sample">
@@ -165,6 +170,7 @@ class ProblemPanelManager {
     <span class="badge difficulty difficulty-${escapeHtml(difficulty.toLowerCase())}">${escapeHtml(difficulty)}</span>
     <span class="badge" id="statusBadge"></span>
     <span class="badge timer" id="timerBadge" title="Time spent on this problem. Click to pause or resume." hidden></span>
+    ${lcBadgeHtml}
     <select id="languageSelect" title="Language for this problem" aria-label="Language">${languageOptions}</select>
   </div>
   <div class="tags">${tags.map((t) => `<span class="tag">#${escapeHtml(t)}</span>`).join('')}</div>

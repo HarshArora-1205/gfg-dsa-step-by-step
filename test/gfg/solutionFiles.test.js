@@ -144,9 +144,9 @@ function workspace(folder = "solutions") {
   return path.join(root, folder);
 }
 
-test("ensureSolutionFile: <folder>/<first tag>/<difficulty>/<id>/, file name per language", async () => {
+test("ensureSolutionFile: <folder>/<id>/, file name per language", async () => {
   const root = workspace();
-  const dir = path.join(root, "Arrays", "Medium", countBelow.id);
+  const dir = path.join(root, countBelow.id);
   const created = {};
   for (const language of ["cpp", "java", "python", "javascript", "c", "csharp"]) created[language] = await files.ensureSolutionFile(countBelow, language);
   assert.deepStrictEqual(created, {
@@ -160,12 +160,12 @@ test("ensureSolutionFile: <folder>/<first tag>/<difficulty>/<id>/, file name per
   assert.strictEqual(fs.readFileSync(created.cpp, "utf8"), files.buildTemplate(countBelow, "cpp"));
 });
 
-test("ensureSolutionFile: odd tags and difficulties give safe folder names", async () => {
+test("ensureSolutionFile: tags and difficulty do not change the folder", async () => {
   const root = workspace();
   const file = await files.ensureSolutionFile({ ...countBelow, tags: ['a/b\\c:*?"<>|d'], difficulty: "School" }, "cpp");
-  assert.strictEqual(path.relative(root, file), path.join("a-b-c-d", "Easy", countBelow.id, `${countBelow.id}.cpp`));
+  assert.strictEqual(path.relative(root, file), path.join(countBelow.id, `${countBelow.id}.cpp`));
   const untagged = await files.ensureSolutionFile({ ...scaledSum, tags: [] }, "cpp");
-  assert.strictEqual(path.relative(root, untagged).split(path.sep)[0], "General");
+  assert.strictEqual(path.relative(root, untagged), path.join(scaledSum.id, `${scaledSum.id}.cpp`));
 });
 
 test("ensureSolutionFile: without a workspace the folder is under the home directory", async () => {
@@ -188,13 +188,44 @@ test("ensureSolutionFile: an existing file is returned byte for byte unchanged",
   }
 });
 
-test("ensureSolutionFile: a folder made under another topic or difficulty is reused", async () => {
+test("ensureSolutionFile: a folder made under <topic>/<difficulty>/ moves to <folder>/<id>/ with its contents", async () => {
   const root = workspace();
   const existing = path.join(root, "Sorting", "Hard", scaledSum.id, `${scaledSum.id}.cpp`);
   fs.mkdirSync(path.dirname(existing), { recursive: true });
   fs.writeFileSync(existing, "// mine");
-  assert.strictEqual(await files.ensureSolutionFile(scaledSum, "cpp"), existing);
-  assert.strictEqual(fs.readFileSync(existing, "utf8"), "// mine");
+  fs.writeFileSync(path.join(path.dirname(existing), "notes.txt"), "kept");
+  const moved = path.join(root, scaledSum.id, `${scaledSum.id}.cpp`);
+  assert.strictEqual(await files.ensureSolutionFile(scaledSum, "cpp"), moved);
+  assert.strictEqual(fs.readFileSync(moved, "utf8"), "// mine");
+  assert.strictEqual(fs.readFileSync(path.join(root, scaledSum.id, "notes.txt"), "utf8"), "kept");
+  assert.ok(!fs.existsSync(existing));
+  assert.strictEqual(await files.existingSolutionPath(scaledSum, "cpp"), moved);
+});
+
+test("a problem with a LeetCode twin: the link is the file's first line, is added to an existing file once, and is not submitted", async () => {
+  workspace();
+  const twin = { ...scaledSum, id: "trailing-zeroes-in-factorial5134" };
+  const link = "// LeetCode: https://leetcode.com/problems/factorial-trailing-zeroes/ (172. Factorial Trailing Zeroes)";
+  const file = await files.ensureSolutionFile(twin, "cpp");
+  const created = fs.readFileSync(file, "utf8");
+  assert.strictEqual(created, `${link}\n${files.buildTemplate(twin, "cpp")}`);
+  assert.strictEqual(files.extractSubmissionCode(created, "cpp", twin), files.extractSubmissionCode(files.buildTemplate(twin, "cpp"), "cpp", twin));
+  assert.ok(!/LeetCode:/.test(files.extractSubmissionCode(created, "cpp", twin)));
+
+  fs.writeFileSync(file, "// mine\r\nint x;\r\n");
+  await files.ensureSolutionFile(twin, "cpp");
+  await files.ensureSolutionFile(twin, "cpp");
+  assert.strictEqual(fs.readFileSync(file, "utf8"), `${link}\r\n// mine\r\nint x;\r\n`);
+
+  const python = await files.ensureSolutionFile(twin, "python");
+  assert.match(fs.readFileSync(python, "utf8"), /^# LeetCode: https:\/\/leetcode\.com\/problems\/factorial-trailing-zeroes\//);
+  assert.ok(!/LeetCode:/.test(files.extractSubmissionCode(fs.readFileSync(python, "utf8"), "python", twin)));
+
+  for (const content of [Buffer.alloc(0), Buffer.from([0xff, 0xfe, 0x00])]) {
+    fs.writeFileSync(file, content);
+    await files.ensureSolutionFile(twin, "cpp");
+    assert.ok(fs.readFileSync(file).equals(content), "an empty or non-text file is left alone");
+  }
 });
 
 test("ensureSolutionFile: a solution written under the old placeholder comment is not overwritten", async () => {

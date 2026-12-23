@@ -73,7 +73,7 @@ test("settings: every key the code reads is declared, and every declared key is 
 test("open: one API request, file from the template, editor, context key, timer and panel", async () => {
   await app.run("openProblem", summaryOf(PROBLEMS.scaledSum));
   assert.strictEqual(requests.length, 1);
-  const file = path.join(app.folder, "Mathematics", "Easy", "scaled-sum-9001", "scaled-sum-9001.cpp");
+  const file = path.join(app.folder, "scaled-sum-9001", "scaled-sum-9001.cpp");
   assert.strictEqual(app.activeFile(), file);
   assert.strictEqual(fs.readFileSync(file, "utf8"), out("runner/solutionFiles.js").buildTemplate(detailOf(PROBLEMS.scaledSum), "cpp"));
   assert.strictEqual(state.contexts["gfgPractice.hasActiveProblem"], true);
@@ -125,8 +125,9 @@ test("an old cached detail is upgraded; its first tag, difficulty and URL stay",
   assert.strictEqual(detail.samples[0].stdin, "5\n1 9 3");
 });
 
-test("a legacy solution file is opened as it is, runs, and is submitted without its main", async () => {
-  assert.strictEqual(app.activeFile(), path.join(app.folder, "..", LEGACY_PATH));
+test("a legacy solution file moves to <folder>/<id>/ unchanged, runs, and is submitted without its main", async () => {
+  assert.strictEqual(app.activeFile(), path.join(app.folder, "count-below-limit-9002", "count-below-limit-9002.cpp"));
+  assert.ok(!fs.existsSync(path.join(app.folder, "..", LEGACY_PATH)));
   assert.strictEqual(fs.readFileSync(app.activeFile(), "utf8"), LEGACY_FILE);
   state.opened.length = 0;
   await app.run("openInBrowser");
@@ -163,7 +164,7 @@ test("the API is unreachable and nothing is cached: an error message, no file", 
 
 test("a solution file opened from the explorer is recognised; other files are not and keep the timer", async () => {
   const show = async (file) => vscode.window.showTextDocument(await vscode.workspace.openTextDocument(file));
-  await show(path.join(app.folder, "Mathematics/Easy/scaled-sum-9001/scaled-sum-9001.cpp"));
+  await show(path.join(app.folder, "scaled-sum-9001/scaled-sum-9001.cpp"));
   assert.strictEqual(state.contexts["gfgPractice.hasActiveProblem"], true);
   assert.strictEqual(app.tracker.active.id, "scaled-sum-9001");
   await show(path.join(app.folder, "../notes.md"));

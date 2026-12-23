@@ -51,6 +51,7 @@ const fs = __importStar(require("fs"));
 const os = __importStar(require("os"));
 const path = __importStar(require("path"));
 const types_1 = require("../types");
+const leetcodeMapper_1 = require("./leetcodeMapper");
 const FALLBACK_BOILERPLATE = {
     csharp: (title) => `// ${title}\nclass Solution {\n    // Implement the method described in the problem statement.\n}\n`,
     cpp: (title) => `// ${title}\n// Add your solution inside the class below.\nclass Solution {\n  public:\n    // Implement the method described in the problem statement.\n};\n`,
@@ -97,21 +98,16 @@ async function findOrMigrateProblemDir(root, problemId, preferredDir) {
         for (const entry of entries) {
             if (!entry.isDirectory())
                 continue;
-            if (entry.name === problemId) {
-                const legacyDir = path.join(root, entry.name);
-                await fs.promises.mkdir(path.dirname(preferredDir), { recursive: true });
-                try {
-                    await fs.promises.rename(legacyDir, preferredDir);
-                    return preferredDir;
-                }
-                catch {
-                    return legacyDir;
-                }
-            }
             for (const diff of difficulties) {
                 const candidate = path.join(root, entry.name, diff, problemId);
                 if (fs.existsSync(candidate)) {
-                    return candidate;
+                    try {
+                        await fs.promises.rename(candidate, preferredDir);
+                        return preferredDir;
+                    }
+                    catch {
+                        return candidate;
+                    }
                 }
             }
         }
@@ -425,7 +421,9 @@ function buildTemplate(problem, language) {
  * user's code without the driver around it.
  */
 function extractSubmissionCode(fullCode, language, problem) {
-    const source = String(fullCode || '').replace(/\r\n/g, '\n');
+    // The "LeetCode: <url>" line put on top of a file is a note for the user, not part of the answer.
+    const source = String(fullCode || '').replace(/\r\n/g, '\n')
+        .replace(/^[ \t]*(?:\/\/|#)[ \t]*LeetCode:[ \t]*https?:\/\/leetcode\.com\/[^\n]*\n?/m, '');
     if (hasEntryPoint(problem?.starterCode?.[language] ?? '', language)) {
         // "Write the whole program" problems: the whole file is the answer.
         return fullCode;
@@ -521,20 +519,19 @@ function solutionFileName(problem, language) {
 /**
  * Ensures a solution file exists for (problem, language), creating it from
  * GfG's own starter code + main() harness when available, or full runnable boilerplate otherwise.
- * Solutions are organized under <Topic>/<Easy|Medium|Hard>/<problem.id>/.
+ * Solutions are organized directly under <gfg-solutions>/<problem.id>/.
  * Returns the file's absolute path without overwriting an existing file,
  * so the user's in-progress work is never clobbered by re-opening a problem.
  */
 async function ensureSolutionFile(problem, language) {
     const root = await resolveSolutionsRoot();
     const fileName = solutionFileName(problem, language);
-    const topicFolder = resolveTopicFolder(problem);
-    const difficultyFolder = normalizeDifficultyFolder(problem.difficulty);
-    const preferredDir = path.join(root, topicFolder, difficultyFolder, problem.id);
+    const preferredDir = path.join(root, problem.id);
     const problemDir = await findOrMigrateProblemDir(root, problem.id, preferredDir);
     await fs.promises.mkdir(problemDir, { recursive: true });
     const filePath = path.join(problemDir, fileName);
-    const buildContent = () => buildTemplate(problem, language);
+    const lcMatch = (0, leetcodeMapper_1.findLeetCodeMatch)(problem);
+    const buildContent = () => (0, leetcodeMapper_1.prependLeetCodeCommentIfMissing)(buildTemplate(problem, language), lcMatch, language);
     let exists = true;
     try {
         await fs.promises.access(filePath, fs.constants.F_OK);
@@ -556,16 +553,23 @@ async function ensureSolutionFile(problem, language) {
         }
         return filePath;
     }
-    if (language === 'cpp') {
-        try {
-            const existing = await fs.promises.readFile(filePath, 'utf-8');
-            if (isUntouchedPlaceholder(existing)) {
-                await fs.promises.writeFile(filePath, buildContent(), 'utf-8');
+    try {
+        const bytes = await fs.promises.readFile(filePath);
+        const existing = bytes.toString('utf-8');
+        if (language === 'cpp' && isUntouchedPlaceholder(existing)) {
+            await fs.promises.writeFile(filePath, buildContent(), 'utf-8');
+        }
+        else if (lcMatch && existing.trim() && Buffer.from(existing, 'utf-8').equals(bytes)) {
+            // The user's code is kept; only the "LeetCode:" line is added on top when it is missing.
+            // (A file that is empty or not UTF-8 text is left exactly as it is.)
+            const updated = (0, leetcodeMapper_1.prependLeetCodeCommentIfMissing)(existing, lcMatch, language);
+            if (updated !== existing) {
+                await fs.promises.writeFile(filePath, updated, 'utf-8');
             }
         }
-        catch {
-            // could not read it: leave it alone
-        }
+    }
+    catch {
+        // could not read it: leave it alone
     }
     return filePath; // already exists - don't touch the user's code
 }
@@ -576,7 +580,7 @@ async function existingSolutionPath(problem, language) {
     }
     try {
         const root = await resolveSolutionsRoot();
-        const preferredDir = path.join(root, resolveTopicFolder(problem), normalizeDifficultyFolder(problem.difficulty), problem.id);
+        const preferredDir = path.join(root, problem.id);
         const problemDir = await findOrMigrateProblemDir(root, problem.id, preferredDir);
         const filePath = path.join(problemDir, solutionFileName(problem, language));
         return fs.existsSync(filePath) ? filePath : undefined;

@@ -152,7 +152,7 @@ const depsFor = (registry) => ({
 
 test("[win32-sim] in a workspace the stored path is the one VS Code reports", async () => {
   const [stored, reported] = await createAndOpen("C:\\Users\\Me\\ws");
-  assert.strictEqual(stored, "c:\\Users\\Me\\ws\\gfg\\Mathematics\\Easy\\scaled-sum-9001\\scaled-sum-9001.cpp");
+  assert.strictEqual(stored, "c:\\Users\\Me\\ws\\gfg\\scaled-sum-9001\\scaled-sum-9001.cpp");
   assert.strictEqual(reported, stored);
 });
 

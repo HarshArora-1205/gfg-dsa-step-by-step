@@ -37,6 +37,7 @@ exports.ProblemTreeProvider = exports.MessageTreeItem = exports.ProblemTreeItem 
 const vscode = __importStar(require("vscode"));
 const problemListScraper_1 = require("../scraper/problemListScraper");
 const topicScraper_1 = require("../scraper/topicScraper");
+const leetcodeMapper_1 = require("../runner/leetcodeMapper");
 const STATUS_ICON = {
     solved: 'check',
     attempted: 'circle-large-outline',
@@ -95,8 +96,11 @@ class ProblemTreeItem extends vscode.TreeItem {
         if (inFavorites) {
             this.id = `favorite:${problem.id}`;
         }
-        this.description = `${favorite && !inFavorites ? '★ ' : ''}${problem.difficulty}${problem.accuracyPercent !== undefined ? ' · ' + problem.accuracyPercent + '%' : ''}`;
-        this.tooltip = `${problem.title}\nDifficulty: ${problem.difficulty}\nStatus: ${status}${favorite ? '\nFavourite' : ''}`;
+        const lcMatch = (0, leetcodeMapper_1.findLeetCodeMatch)(problem);
+        const lcDesc = lcMatch ? ` · LC ${lcMatch.id ? '#' + lcMatch.id : 'Match'}` : '';
+        const lcTip = lcMatch ? `\nLeetCode: ${lcMatch.id ? lcMatch.id + '. ' : ''}${lcMatch.title} (${lcMatch.url})` : '';
+        this.description = `${favorite && !inFavorites ? '★ ' : ''}${problem.difficulty}${problem.accuracyPercent !== undefined ? ' · ' + problem.accuracyPercent + '%' : ''}${lcDesc}`;
+        this.tooltip = `${problem.title}\nDifficulty: ${problem.difficulty}\nStatus: ${status}${favorite ? '\nFavourite' : ''}${lcTip}`;
         this.iconPath = new vscode.ThemeIcon(STATUS_ICON[status] ?? 'circle-outline', new vscode.ThemeColor(DIFFICULTY_COLOR[problem.difficulty] ?? 'testing.iconPassed'));
         // "problem" stays a prefix so existing menu clauses keep matching.
         this.contextValue = favorite ? 'problemFavorite' : 'problem';

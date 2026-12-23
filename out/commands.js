@@ -146,8 +146,7 @@ async function resolveLanguage(problem, progress) {
 // Problem details: GfG's JSON API first, the page scrape only as a fallback.
 // ---------------------------------------------------------------------------
 function mergeApiDetail(fresh, summary, cached) {
-    // The first tag decides the solution folder (<Topic>/<Difficulty>/<id>), so
-    // keep the topic the problem was opened from in front of the API's tags.
+    // Keep the topic the problem was opened from in front of the API's tags.
     const keepTags = (Array.isArray(summary?.tags) && summary.tags.length ? summary.tags : null) ??
         (Array.isArray(cached?.tags) && cached.tags.length ? cached.tags : null);
     const tags = keepTags ? [...new Set([...keepTags, ...fresh.tags])] : fresh.tags;
