@@ -74,12 +74,12 @@
 			},
 			{
 				"command": "gfgPractice.runSample",
-				"title": "GFG: Run Against Sample Cases",
+				"title": "GFG: Run Test Cases",
 				"icon": "$(play)"
 			},
 			{
 				"command": "gfgPractice.openInBrowser",
-				"title": "GFG: Open in Browser to Submit",
+				"title": "GFG: Open on GfG with My Code (copies it; auto-pastes with the browser helper)",
 				"icon": "$(link-external)"
 			},
 			{
@@ -93,6 +93,50 @@
 			{
 				"command": "gfgPractice.pickLanguage",
 				"title": "GFG: Change Language for This Problem"
+			},
+			{
+				"command": "gfgPractice.toggleFavorite",
+				"title": "GFG: Toggle Favourite",
+				"icon": "$(star)"
+			},
+			{
+				"command": "gfgPractice.addFavorite",
+				"title": "GFG: Add to Favourites",
+				"icon": "$(star-empty)"
+			},
+			{
+				"command": "gfgPractice.removeFavorite",
+				"title": "GFG: Remove from Favourites",
+				"icon": "$(star-full)"
+			},
+			{
+				"command": "gfgPractice.startSession",
+				"title": "GFG: Start Practice Session (time + target)",
+				"icon": "$(target)"
+			},
+			{
+				"command": "gfgPractice.endSession",
+				"title": "GFG: End Practice Session"
+			},
+			{
+				"command": "gfgPractice.sessionMenu",
+				"title": "GFG: Practice Session..."
+			},
+			{
+				"command": "gfgPractice.timerMenu",
+				"title": "GFG: Problem Timer..."
+			},
+			{
+				"command": "gfgPractice.toggleTimer",
+				"title": "GFG: Pause / Resume Problem Timer"
+			},
+			{
+				"command": "gfgPractice.resetTimer",
+				"title": "GFG: Reset Problem Timer"
+			},
+			{
+				"command": "gfgPractice.setupBrowserHelper",
+				"title": "GFG: Set Up Browser Auto-Paste"
 			}
 		],
 		"keybindings": [
@@ -124,20 +168,48 @@
 					"command": "gfgPractice.clearFilters",
 					"when": "view == gfgPracticeProblems",
 					"group": "navigation@4"
+				},
+				{
+					"command": "gfgPractice.startSession",
+					"when": "view == gfgPracticeProblems",
+					"group": "navigation@5"
 				}
 			],
 			"view/item/context": [
 				{
+					"command": "gfgPractice.addFavorite",
+					"when": "view == gfgPracticeProblems && viewItem == problem",
+					"group": "inline"
+				},
+				{
+					"command": "gfgPractice.removeFavorite",
+					"when": "view == gfgPracticeProblems && viewItem == problemFavorite",
+					"group": "inline"
+				},
+				{
 					"command": "gfgPractice.markSolved",
-					"when": "view == gfgPracticeProblems && viewItem == problem"
+					"when": "view == gfgPracticeProblems && viewItem =~ /^problem/",
+					"group": "1_status@1"
 				},
 				{
 					"command": "gfgPractice.markUnsolved",
-					"when": "view == gfgPracticeProblems && viewItem == problem"
+					"when": "view == gfgPracticeProblems && viewItem =~ /^problem/",
+					"group": "1_status@2"
+				},
+				{
+					"command": "gfgPractice.addFavorite",
+					"when": "view == gfgPracticeProblems && viewItem == problem",
+					"group": "2_favorite@1"
+				},
+				{
+					"command": "gfgPractice.removeFavorite",
+					"when": "view == gfgPracticeProblems && viewItem == problemFavorite",
+					"group": "2_favorite@1"
 				},
 				{
 					"command": "gfgPractice.openInBrowser",
-					"when": "view == gfgPracticeProblems && viewItem == problem"
+					"when": "view == gfgPracticeProblems && viewItem =~ /^problem/",
+					"group": "3_open@1"
 				}
 			],
 			"editor/title": [
@@ -151,6 +223,20 @@
 					"when": "gfgPractice.hasActiveProblem",
 					"group": "navigation@2"
 				}
+			],
+			"commandPalette": [
+				{
+					"command": "gfgPractice.addFavorite",
+					"when": "false"
+				},
+				{
+					"command": "gfgPractice.removeFavorite",
+					"when": "false"
+				},
+				{
+					"command": "gfgPractice.toggleFavorite",
+					"when": "gfgPractice.hasActiveProblem"
+				}
 			]
 		},
 		"configuration": {
@@ -163,7 +249,8 @@
 						"java",
 						"python",
 						"javascript",
-						"c"
+						"c",
+						"csharp"
 					],
 					"default": "cpp",
 					"description": "Default language used when opening a new problem."
@@ -202,6 +289,39 @@
 					"type": "boolean",
 					"default": true,
 					"description": "Automatically mark a problem as solved when all sample test cases pass."
+				},
+				"gfgPractice.autoPasteInBrowser": {
+					"type": "boolean",
+					"default": true,
+					"description": "When opening a problem on GfG, send your code along in the link so the DSA Paste Helper browser extension can put it into the site's editor (run \"GFG: Set Up Browser Auto-Paste\" once). The code is always copied to the clipboard as well. Turn off to open the plain link."
+				},
+				"gfgPractice.timer.enabled": {
+					"type": "boolean",
+					"default": true,
+					"description": "Show a per-problem timer in the status bar and the problem panel."
+				},
+				"gfgPractice.timer.idleMinutes": {
+					"type": "number",
+					"default": 5,
+					"minimum": 1,
+					"description": "Pause the problem timer automatically after this many minutes without typing or switching editors."
+				},
+				"gfgPractice.session.defaultMinutes": {
+					"type": "number",
+					"default": 60,
+					"minimum": 1,
+					"description": "Default length of a practice session, in minutes."
+				},
+				"gfgPractice.session.defaultTarget": {
+					"type": "number",
+					"default": 10,
+					"minimum": 1,
+					"description": "Default number of problems to solve in a practice session."
+				},
+				"gfgPractice.session.showStartButton": {
+					"type": "boolean",
+					"default": true,
+					"description": "Show a \"Start session\" button in the status bar when no practice session is running."
 				}
 			}
 		}

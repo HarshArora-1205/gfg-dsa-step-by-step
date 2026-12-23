@@ -34,16 +34,42 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.registerCommands = registerCommands;
+exports.defaultCases = defaultCases;
+exports.caseToRunnable = caseToRunnable;
+exports.getCases = getCases;
+exports.languagesFor = languagesFor;
+exports.tryRegisterOpenFile = tryRegisterOpenFile;
 const vscode = __importStar(require("vscode"));
 const fs = __importStar(require("fs"));
+const path = __importStar(require("path"));
 const solutionFiles_1 = require("./runner/solutionFiles");
 const codeRunner_1 = require("./runner/codeRunner");
 const topicScraper_1 = require("./scraper/topicScraper");
 const problemDetailScraper_1 = require("./scraper/problemDetailScraper");
+const gfgApi_1 = require("./scraper/gfgApi");
+const sanitize_1 = require("./scraper/sanitize");
 const types_1 = require("./types");
+const browserHelper = require("./practice/browserHelper");
+const LABEL = 'GfG DSA';
+const CASES_KEY = 'gfgPractice.cases';
+const FALLBACK_LANGUAGES = [
+    { id: 'cpp', label: 'C++' },
+    { id: 'java', label: 'Java' },
+    { id: 'python', label: 'Python' },
+    { id: 'javascript', label: 'JavaScript' },
+    { id: 'c', label: 'C' }
+];
+const EXT_TO_LANGUAGE = { '.cpp': 'cpp', '.cc': 'cpp', '.java': 'java', '.py': 'python', '.js': 'javascript', '.c': 'c', '.cs': 'csharp' };
+const CASE_HINTS = {
+    args: 'Type each value the way the examples show it, e.g. 5, [1, 2, 3] or abc.',
+    rawLabel: 'Raw input (stdin)',
+    rawPlaceholder: 'One test case, as the judge reads it',
+    raw: 'One test case exactly as the judge reads it: each argument on its own line, arrays as space-separated values. Do not add the number of test cases.'
+};
 function registerCommands(deps) {
     const { context, tree } = deps;
-    context.subscriptions.push(vscode.commands.registerCommand('gfgPractice.refresh', () => refreshTopicList(deps)), vscode.commands.registerCommand('gfgPractice.filterByDifficulty', () => filterByDifficulty(deps)), vscode.commands.registerCommand('gfgPractice.search', () => searchProblems(deps)), vscode.commands.registerCommand('gfgPractice.clearFilters', () => clearFilters(deps)), vscode.commands.registerCommand('gfgPractice.setStatusFilter', () => setStatusFilter(deps)), vscode.commands.registerCommand('gfgPractice.openProblem', (summary) => openProblem(deps, summary)), vscode.commands.registerCommand('gfgPractice.runSample', (arg) => runSampleCommand(deps, arg)), vscode.commands.registerCommand('gfgPractice.openInBrowser', (arg) => openInBrowserCommand(deps, arg)), vscode.commands.registerCommand('gfgPractice.markSolved', (arg) => markSolvedCommand(deps, arg, true)), vscode.commands.registerCommand('gfgPractice.markUnsolved', (arg) => markSolvedCommand(deps, arg, false)), vscode.commands.registerCommand('gfgPractice.pickLanguage', (arg) => pickLanguageCommand(deps, arg)));
+    deps.panels.stateProvider = (problem, language) => panelState(deps, problem, language);
+    context.subscriptions.push(vscode.commands.registerCommand('gfgPractice.refresh', () => refreshTopicList(deps)), vscode.commands.registerCommand('gfgPractice.filterByDifficulty', () => filterByDifficulty(deps)), vscode.commands.registerCommand('gfgPractice.search', () => searchProblems(deps)), vscode.commands.registerCommand('gfgPractice.clearFilters', () => clearFilters(deps)), vscode.commands.registerCommand('gfgPractice.setStatusFilter', () => setStatusFilter(deps)), vscode.commands.registerCommand('gfgPractice.openProblem', (summary) => openProblem(deps, summary)), vscode.commands.registerCommand('gfgPractice.runSample', (arg) => runSampleCommand(deps, arg)), vscode.commands.registerCommand('gfgPractice.openInBrowser', (arg) => openInBrowserCommand(deps, arg)), vscode.commands.registerCommand('gfgPractice.markSolved', (arg) => markSolvedCommand(deps, arg, true)), vscode.commands.registerCommand('gfgPractice.markUnsolved', (arg) => markSolvedCommand(deps, arg, false)), vscode.commands.registerCommand('gfgPractice.pickLanguage', (arg) => pickLanguageCommand(deps, arg)), vscode.commands.registerCommand('gfgPractice.toggleFavorite', (arg) => toggleFavoriteCommand(deps, arg)), vscode.commands.registerCommand('gfgPractice.addFavorite', (arg) => toggleFavoriteCommand(deps, arg, true)), vscode.commands.registerCommand('gfgPractice.removeFavorite', (arg) => toggleFavoriteCommand(deps, arg, false)), browserHelper.registerSetupCommand(vscode, context, 'gfgPractice', LABEL), deps.progress.onDidChange(() => pushStateToPanels(deps)));
     void tree;
 }
 async function refreshTopicList(deps) {
@@ -101,126 +127,359 @@ async function setStatusFilter(deps) {
     deps.tree.filter.status = options.find((o) => o.label === picked).value;
     deps.tree.refresh();
 }
-async function resolveLanguage(problemId, progress) {
-    const remembered = progress.get(problemId).lastLanguage;
-    if (remembered)
+/** Languages the site offers for this problem, in the site's order; the old fixed list when unknown. */
+function languagesFor(problem) {
+    return Array.isArray(problem?.languages) && problem.languages.length ? problem.languages : FALLBACK_LANGUAGES;
+}
+async function resolveLanguage(problem, progress) {
+    const available = languagesFor(problem).map((l) => l.id);
+    const remembered = progress.get(problem.id).lastLanguage;
+    if (remembered && available.includes(remembered))
         return remembered;
-    return vscode.workspace.getConfiguration('gfgPractice').get('defaultLanguage', 'cpp');
+    const preferred = vscode.workspace.getConfiguration('gfgPractice').get('defaultLanguage', 'cpp');
+    return available.includes(preferred) ? preferred : available[0];
 }
-function extractSubmissionCode(fullCode, language) {
-    if (language !== 'cpp' || !/\bint\s+main\s*\(/.test(fullCode)) {
-        return fullCode;
-    }
-    const mainMatch = fullCode.match(/\r?\n\s*int\s+main\s*\(/);
-    if (!mainMatch || mainMatch.index === undefined) {
-        return fullCode;
-    }
-    const head = fullCode
-        .slice(0, mainMatch.index)
-        .replace(/^\s*\/\/\s*(?:Problem|URL|Difficulty):[^\r\n]*\r?\n?/gm, '')
-        .replace(/^\s*#include[^\r\n]*\r?\n/gm, '')
-        .replace(/^\s*using\s+namespace\s+std;\s*\r?\n?/gm, '')
-        .trim();
-    return head || fullCode;
+// ---------------------------------------------------------------------------
+// Problem details: GfG's JSON API first, the page scrape only as a fallback.
+// ---------------------------------------------------------------------------
+function mergeApiDetail(fresh, summary, cached) {
+    // The first tag decides the solution folder (<Topic>/<Difficulty>/<id>), so
+    // keep the topic the problem was opened from in front of the API's tags.
+    const keepTags = (Array.isArray(summary?.tags) && summary.tags.length ? summary.tags : null) ??
+        (Array.isArray(cached?.tags) && cached.tags.length ? cached.tags : null);
+    const tags = keepTags ? [...new Set([...keepTags, ...fresh.tags])] : fresh.tags;
+    return { ...fresh, tags, difficulty: cached?.difficulty ?? summary?.difficulty ?? fresh.difficulty, url: summary?.url || cached?.url || fresh.url };
 }
-async function getProblemDetailCached(deps, summary) {
+async function fetchDetailViaBrowser(summary) {
+    const { detail, warning } = await (0, problemDetailScraper_1.fetchProblemDetailViaBrowser)(summary.url);
+    if (warning) {
+        vscode.window.showWarningMessage(`GfG DSA: ${warning}`);
+    }
+    return {
+        ...detail,
+        difficulty: detail.difficulty ?? summary.difficulty,
+        tags: detail.tags.length ? detail.tags : (summary.tags ?? [])
+    };
+}
+/**
+ * Returns the problem's detail, upgrading a cached one that predates the API
+ * loader (those have unreliable samples). Never throws away a usable cached
+ * detail: if the API is unreachable, the old one keeps working.
+ */
+async function getProblemDetailCached(deps, summary, options) {
     const cached = deps.cache.getProblemDetail(summary.id);
-    if (cached) {
-        if (!cached.starterCode?.cpp || !cached.testHarness?.cpp) {
-            const fetched = await (0, problemDetailScraper_1.fetchCppMetainfo)(summary.id);
-            if (fetched.starterCode || fetched.testHarness) {
-                const updated = {
-                    ...cached,
-                    starterCode: {
-                        ...(cached.starterCode ?? {}),
-                        ...(fetched.starterCode && !cached.starterCode?.cpp ? { cpp: fetched.starterCode } : {})
-                    },
-                    testHarness: cached.testHarness?.cpp
-                        ? cached.testHarness
-                        : (fetched.testHarness ? { ...(cached.testHarness ?? {}), cpp: fetched.testHarness } : cached.testHarness)
-                };
-                await deps.cache.setProblemDetail(updated);
-                return updated;
-            }
-        }
+    if (cached && cached.apiVersion === gfgApi_1.API_DETAIL_VERSION) {
         return cached;
     }
-    return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `GfG DSA: loading "${summary.title}"` }, async () => {
-        const { detail, warning } = await (0, problemDetailScraper_1.fetchProblemDetailViaBrowser)(summary.url);
-        if (warning) {
-            vscode.window.showWarningMessage(`GfG DSA: ${warning}`);
+    const load = async () => {
+        try {
+            const fresh = await (0, gfgApi_1.fetchProblemDetailViaApi)(summary.id, summary.url ?? cached?.url, sanitize_1.sanitizeProblemHtml);
+            const merged = mergeApiDetail(fresh, summary, cached);
+            await deps.cache.setProblemDetail(merged);
+            return merged;
         }
-        const merged = {
-            ...detail,
-            difficulty: detail.difficulty ?? summary.difficulty,
-            tags: detail.tags.length ? detail.tags : summary.tags
-        };
-        await deps.cache.setProblemDetail(merged);
-        return merged;
-    });
+        catch (apiError) {
+            if (cached) {
+                return cached;
+            }
+            try {
+                const scraped = await fetchDetailViaBrowser(summary);
+                await deps.cache.setProblemDetail(scraped);
+                return scraped;
+            }
+            catch (browserError) {
+                throw new Error(`${apiError?.message ?? apiError}; page fallback also failed: ${browserError?.message ?? browserError}`);
+            }
+        }
+    };
+    if (options?.quiet) {
+        return load();
+    }
+    return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `GfG DSA: loading "${summary.title ?? summary.id}"` }, load);
 }
 async function openProblem(deps, summary) {
+    if (!summary || !summary.id) {
+        vscode.window.showWarningMessage('GfG DSA: pick a problem from the sidebar to open it.');
+        return;
+    }
     await ensureTopicsLoaded(deps);
     try {
         const detail = await getProblemDetailCached(deps, summary);
-        const language = await resolveLanguage(detail.id, deps.progress);
-        const filePath = await (0, solutionFiles_1.ensureSolutionFile)(detail, language);
-        deps.registry.register({ problem: detail, language, filePath });
-        await vscode.commands.executeCommand('setContext', 'gfgPractice.hasActiveProblem', true);
-        const doc = await vscode.workspace.openTextDocument(filePath);
-        await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.One, preview: false });
-        deps.panels.show(detail, language, (action) => handlePanelAction(deps, detail, language, filePath, action));
+        const language = await resolveLanguage(detail, deps.progress);
+        await showProblem(deps, detail, language);
     }
     catch (err) {
         vscode.window.showErrorMessage(`GfG DSA: could not open "${summary.title}" — ${err?.message ?? err}`);
     }
 }
-async function handlePanelAction(deps, problem, language, filePath, action) {
-    const actionType = typeof action === 'string' ? action : action?.type;
-    if (actionType === 'run') {
-        await runAndReport(deps, problem, language, filePath);
+async function showProblem(deps, detail, language) {
+    const filePath = await (0, solutionFiles_1.ensureSolutionFile)(detail, language);
+    deps.registry.register({ problem: detail, language, filePath });
+    await vscode.commands.executeCommand('setContext', 'gfgPractice.hasActiveProblem', true);
+    const doc = await vscode.workspace.openTextDocument(filePath);
+    await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.One, preview: false });
+    deps.tracker?.setActiveProblem({ id: detail.id, title: detail.title });
+    deps.panels.show(detail, language, (action) => handlePanelAction(deps, detail, language, filePath, action));
+}
+/**
+ * Lets Run / Open-in-browser work on a solution file that was opened straight
+ * from the explorer (e.g. after a window reload) rather than from the sidebar:
+ * solution files live in a folder named after the problem id.
+ */
+function tryRegisterOpenFile(deps, filePath) {
+    if (!filePath) {
+        return undefined;
     }
-    else if (actionType === 'runCustom') {
-        await runAndReport(deps, problem, language, filePath, [{ input: String(action.input ?? ''), output: String(action.expected ?? '') }]);
+    const known = deps.registry.lookup(filePath);
+    if (known) {
+        return known;
     }
-    else if (actionType === 'openInBrowser') {
-        await vscode.workspace.saveAll(false);
-        const fullCode = await fs.promises.readFile(filePath, 'utf-8');
-        await vscode.env.clipboard.writeText(extractSubmissionCode(fullCode, language));
-        await vscode.env.openExternal(vscode.Uri.parse(problem.url));
-        vscode.window.showInformationMessage('Solution copied to clipboard. Paste it into the GeeksforGeeks editor.');
+    const language = EXT_TO_LANGUAGE[path.extname(filePath).toLowerCase()];
+    const problemId = path.basename(path.dirname(filePath));
+    // Without a cached detail the sidebar summary is enough: the first run loads the rest.
+    const detail = deps.cache.getProblemDetail(problemId) ?? deps.cache.findLoadedProblemSummary(problemId);
+    if (!language || !detail) {
+        return undefined;
     }
-    else if (action === 'markSolved') {
-        await deps.progress.markSolved(problem.id);
-        vscode.window.showInformationMessage(`Marked "${problem.title}" as solved locally.`);
+    const entry = { problem: detail, language, filePath };
+    deps.registry.register(entry);
+    return entry;
+}
+// ---------------------------------------------------------------------------
+// Test cases
+// ---------------------------------------------------------------------------
+/** The statement's examples as editable cases (or the judge's default case when there are none). */
+function defaultCases(problem) {
+    const format = problem?.inputFormat;
+    const emptyArgs = () => (format ? format.labels.map(() => '') : []);
+    const cases = [];
+    for (const sample of problem?.samples || []) {
+        if (format && Array.isArray(sample.args)) {
+            cases.push({ mode: 'args', args: sample.args.map(String), raw: sample.stdin ?? '', expected: sample.output ?? '', display: sample.input });
+        }
+        else if (typeof sample.stdin === 'string') {
+            cases.push({ mode: 'raw', args: emptyArgs(), raw: sample.stdin, expected: sample.output ?? '', display: sample.input });
+        }
+        else if (format) {
+            // Could not be mapped onto the arguments automatically: the user fills the boxes.
+            cases.push({ mode: 'args', args: emptyArgs(), raw: '', expected: sample.output ?? '', display: sample.input });
+        }
+        else {
+            cases.push({ mode: 'raw', args: [], raw: problem.apiVersion ? '' : (0, codeRunner_1.legacyDisplayToStdin)(sample.input), expected: sample.output ?? '', display: sample.input });
+        }
     }
-    else if (action === 'markUnsolved') {
-        await deps.progress.markUnsolved(problem.id);
-        vscode.window.showInformationMessage(`Marked "${problem.title}" as unsolved locally.`);
+    if (cases.length === 0 && problem?.defaultCase) {
+        const dc = problem.defaultCase;
+        cases.push(format && Array.isArray(dc.args)
+            ? { mode: 'args', args: dc.args.map(String), raw: dc.stdin ?? '', expected: '' }
+            : { mode: 'raw', args: emptyArgs(), raw: dc.stdin ?? '', expected: '' });
+    }
+    if (cases.length === 0) {
+        cases.push({ mode: format ? 'args' : 'raw', args: emptyArgs(), raw: '', expected: '', custom: true });
+    }
+    return cases;
+}
+function sanitizeCases(problem, rawCases) {
+    const format = problem?.inputFormat;
+    if (!Array.isArray(rawCases))
+        return null;
+    return rawCases.slice(0, 30).map((c) => {
+        const args = Array.isArray(c?.args) ? c.args.map((v) => String(v ?? '')) : [];
+        return {
+            mode: c?.mode === 'args' && format ? 'args' : 'raw',
+            args: format ? format.labels.map((_, i) => args[i] ?? '') : [],
+            raw: String(c?.raw ?? ''),
+            expected: String(c?.expected ?? ''),
+            display: c?.display ? String(c.display) : '',
+            custom: Boolean(c?.custom)
+        };
+    });
+}
+function getCases(deps, problem) {
+    const saved = deps.context.globalState.get(CASES_KEY, {})[problem.id];
+    const cases = sanitizeCases(problem, saved);
+    return cases && cases.length ? cases : defaultCases(problem);
+}
+async function saveCases(deps, problem, cases) {
+    const all = { ...deps.context.globalState.get(CASES_KEY, {}) };
+    const clean = sanitizeCases(problem, cases);
+    if (clean && clean.length) {
+        all[problem.id] = clean;
+    }
+    else {
+        delete all[problem.id];
+    }
+    await deps.context.globalState.update(CASES_KEY, all);
+}
+/** A panel case -> what the runner needs: judge stdin for one test case, text to show, expected output. */
+function caseToRunnable(problem, testCase) {
+    const format = problem?.inputFormat;
+    if (testCase.mode === 'args' && format) {
+        const args = format.labels.map((_, i) => String(testCase.args?.[i] ?? ''));
+        const filled = args.some((a) => a.trim() !== '');
+        return {
+            stdin: filled ? (0, gfgApi_1.argsToStdin)(args, format) : undefined,
+            input: format.labels.map((label, i) => `${label} = ${args[i]}`).join('\n'),
+            output: testCase.expected
+        };
+    }
+    return { stdin: String(testCase.raw ?? ''), input: String(testCase.raw ?? ''), output: testCase.expected };
+}
+function panelState(deps, problem, language) {
+    const tracker = deps.tracker;
+    const languages = languagesFor(problem);
+    return {
+        status: deps.progress.getStatus(problem.id),
+        favorite: deps.progress.isFavorite(problem.id),
+        seconds: tracker ? tracker.getSeconds(problem.id) : 0,
+        timerRunning: Boolean(tracker && tracker.isRunning() && tracker.active?.id === problem.id),
+        timerEnabled: Boolean(tracker && tracker.timerEnabled),
+        cases: getCases(deps, problem),
+        labels: problem.inputFormat?.labels ?? null,
+        hints: CASE_HINTS,
+        languages: languages.some((l) => l.id === language)
+            ? languages
+            : [...languages, { id: language, label: types_1.LANGUAGE_LABELS?.[language] ?? language }]
+    };
+}
+function pushStateToPanels(deps) {
+    for (const problemId of deps.panels.panels.keys()) {
+        deps.panels.postState(problemId, { status: deps.progress.getStatus(problemId), favorite: deps.progress.isFavorite(problemId) });
     }
 }
-async function runAndReport(deps, problem, language, filePath, overrideSamples) {
-    await vscode.workspace.saveAll(false);
-    const report = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Running "${problem.title}"...` }, () => (0, codeRunner_1.runAgainstSamples)(filePath, language, problem, overrideSamples));
-    deps.panels.postRunResult(problem.id, report);
-    await deps.progress.recordAttempt(problem.id, language);
-    if (report.compileError) {
-        vscode.window.showErrorMessage(`GfG DSA: ${report.compileError}`);
+// ---------------------------------------------------------------------------
+// Solved / favourite state
+// ---------------------------------------------------------------------------
+async function setSolved(deps, problem, solved) {
+    if (solved) {
+        await deps.progress.markSolved(problem.id);
+        deps.tracker?.markSolved(problem.id, problem.title);
+    }
+    else {
+        await deps.progress.markUnsolved(problem.id);
+        deps.tracker?.markUnsolved(problem.id);
+    }
+}
+function summaryOf(problem) {
+    return { id: problem.id, title: problem.title, url: problem.url, difficulty: problem.difficulty, tags: problem.tags };
+}
+async function toggleFavoriteCommand(deps, arg, force) {
+    const problem = arg?.problem ?? resolveFromActiveEditorOrArg(deps, arg)?.problem;
+    if (!problem?.id) {
+        vscode.window.showWarningMessage('GfG DSA: select a problem in the sidebar (or open one) to change its favourite star.');
         return;
     }
-    const passed = report.results.filter((r) => r.passed).length;
+    const on = typeof force === 'boolean' ? force : !deps.progress.isFavorite(problem.id);
+    await deps.progress.setFavorite(summaryOf(problem), on);
+}
+// ---------------------------------------------------------------------------
+// Panel actions, running, browser
+// ---------------------------------------------------------------------------
+async function handlePanelAction(deps, problem, language, filePath, action) {
+    const type = typeof action === 'string' ? action : action?.type;
+    switch (type) {
+        case 'run':
+            await runAndReport(deps, problem, language, filePath);
+            break;
+        case 'cases:run':
+            await saveCases(deps, problem, action.cases);
+            await runAndReport(deps, problem, language, filePath, { indices: Array.isArray(action.indices) ? action.indices : undefined });
+            break;
+        case 'cases:save':
+            await saveCases(deps, problem, action.cases);
+            break;
+        case 'cases:reset':
+            await saveCases(deps, problem, null);
+            deps.panels.post(problem.id, { type: 'cases:set', cases: defaultCases(problem), labels: problem.inputFormat?.labels ?? null, hints: CASE_HINTS });
+            break;
+        case 'cases:toRaw': {
+            const format = problem.inputFormat;
+            const args = Array.isArray(action.args) ? action.args.map((v) => String(v ?? '')) : [];
+            deps.panels.post(problem.id, { type: 'cases:rawValue', index: action.index, raw: format ? (0, gfgApi_1.argsToStdin)(args, format) : args.join('\n') });
+            break;
+        }
+        case 'runCustom': // message shape of the previous panel version
+            await runAndReport(deps, problem, language, filePath, { cases: [{ mode: 'raw', raw: String(action.input ?? ''), expected: String(action.expected ?? ''), args: [] }] });
+            break;
+        case 'openInBrowser':
+            await openOnGfg(deps, problem, language, filePath);
+            break;
+        case 'markSolved':
+            await setSolved(deps, problem, true);
+            vscode.window.showInformationMessage(`Marked "${problem.title}" as solved locally.`);
+            break;
+        case 'markUnsolved':
+            await setSolved(deps, problem, false);
+            vscode.window.showInformationMessage(`Marked "${problem.title}" as unsolved locally.`);
+            break;
+        case 'toggleFavorite':
+            await deps.progress.setFavorite(summaryOf(problem), !deps.progress.isFavorite(problem.id));
+            break;
+        case 'toggleTimer':
+            deps.tracker?.setActiveProblem({ id: problem.id, title: problem.title });
+            deps.tracker?.togglePause();
+            break;
+        case 'sessionMenu':
+            await vscode.commands.executeCommand('gfgPractice.sessionMenu');
+            break;
+        case 'pickLanguage':
+            if (action.language && action.language !== language && languagesFor(problem).some((l) => l.id === action.language)) {
+                await showProblem(deps, problem, action.language);
+            }
+            break;
+        default:
+            break;
+    }
+}
+/**
+ * Runs the problem's test cases (all of them unless `options.indices` picks
+ * some) and reports to the panel. `options.cases` overrides the saved cases.
+ */
+async function runAndReport(deps, problem, language, filePath, options) {
+    await vscode.workspace.saveAll(false);
+    // A detail cached by an older version has unreliable samples: upgrade first.
+    if (problem.apiVersion !== gfgApi_1.API_DETAIL_VERSION) {
+        try {
+            const upgraded = await getProblemDetailCached(deps, problem, { quiet: true });
+            if (upgraded.apiVersion === gfgApi_1.API_DETAIL_VERSION) {
+                problem = upgraded;
+                deps.registry.register({ problem, language, filePath });
+                if (deps.panels.isOpen(problem.id)) {
+                    const current = problem;
+                    deps.panels.show(current, language, (action) => handlePanelAction(deps, current, language, filePath, action));
+                }
+            }
+        }
+        catch {
+            // keep going with what we have
+        }
+    }
+    const allCases = options?.cases ?? getCases(deps, problem);
+    const indices = (options?.indices ?? allCases.map((_, i) => i)).filter((i) => Number.isInteger(i) && i >= 0 && i < allCases.length);
+    const ranEverything = !options?.cases && indices.length === allCases.length;
+    deps.tracker?.setActiveProblem({ id: problem.id, title: problem.title });
+    deps.panels.postRunning(problem.id, indices);
+    const report = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Running "${problem.title}"...` }, () => (0, codeRunner_1.runCases)(filePath, language, problem, indices.map((i) => caseToRunnable(problem, allCases[i]))));
+    deps.panels.postRunResult(problem.id, report, indices);
+    await deps.progress.recordAttempt(problem.id, language);
+    if (report.compileError) {
+        vscode.window.showErrorMessage(`GfG DSA: ${report.compileError.split('\n').slice(0, 6).join('\n')}`);
+        return report;
+    }
     const total = report.results.length;
-    const hasExpected = report.results.some((r) => String(r.expectedOutput ?? '').trim() !== '');
+    const passed = report.results.filter((r) => r.passed && !r.skipped).length;
+    const checked = report.results.filter((r) => r.hasExpected && !r.skipped).length;
     const autoMark = vscode.workspace.getConfiguration('gfgPractice').get('autoMarkSolved', true);
     if (total > 0 && passed === total) {
-        if (autoMark && hasExpected) {
-            await deps.progress.markSolved(problem.id);
+        if (autoMark && ranEverything && checked > 0 && deps.progress.getStatus(problem.id) !== 'solved') {
+            await setSolved(deps, problem, true);
         }
-        vscode.window.showInformationMessage(`✓ All ${total} case(s) passed!`);
+        vscode.window.showInformationMessage(checked > 0 ? `✓ All ${total} case(s) passed!` : `Ran ${total} case(s). Add an expected output to have them checked.`);
     }
     else if (total > 0) {
         vscode.window.showWarningMessage(`${passed}/${total} case(s) passed. See the problem panel for details.`);
     }
+    return report;
 }
 function resolveFromActiveEditorOrArg(deps, arg) {
     if (arg && typeof arg === 'object' && 'problem' in arg && 'filePath' in arg) {
@@ -229,7 +488,7 @@ function resolveFromActiveEditorOrArg(deps, arg) {
     const activeFilePath = vscode.window.activeTextEditor?.document.uri.fsPath;
     if (!activeFilePath)
         return undefined;
-    return deps.registry.lookup(activeFilePath);
+    return deps.registry.lookup(activeFilePath) ?? tryRegisterOpenFile(deps, activeFilePath);
 }
 async function runSampleCommand(deps, arg) {
     const resolved = resolveFromActiveEditorOrArg(deps, arg);
@@ -239,35 +498,42 @@ async function runSampleCommand(deps, arg) {
     }
     await runAndReport(deps, resolved.problem, resolved.language, resolved.filePath);
 }
+/** Copies the submission code and opens the problem on GfG; the browser helper pastes it when installed. */
+async function openOnGfg(deps, problem, language, filePath) {
+    let code = null;
+    if (filePath) {
+        await vscode.workspace.saveAll(false);
+        const fullCode = await fs.promises.readFile(filePath, 'utf-8');
+        code = (0, solutionFiles_1.extractSubmissionCode)(fullCode, language, problem);
+    }
+    await browserHelper.openOnSite(vscode, deps.context, {
+        url: problem.url,
+        code,
+        language,
+        siteName: 'GeeksforGeeks',
+        configSection: 'gfgPractice',
+        commandPrefix: 'gfgPractice',
+        label: LABEL
+    });
+}
 async function openInBrowserCommand(deps, arg) {
     const resolved = resolveFromActiveEditorOrArg(deps, arg);
-    const url = arg?.problem?.url ?? resolved?.problem.url;
-    if (!url) {
+    const target = arg?.problem ?? resolved?.problem;
+    if (!target?.url) {
         vscode.window.showWarningMessage('GfG DSA: could not determine which problem to open.');
         return;
     }
-    if (resolved) {
-        await vscode.workspace.saveAll(false);
-        const fullCode = await fs.promises.readFile(resolved.filePath, 'utf-8');
-        await vscode.env.clipboard.writeText(extractSubmissionCode(fullCode, resolved.language));
-    }
-    await vscode.env.openExternal(vscode.Uri.parse(url));
-    vscode.window.showInformationMessage(resolved
-        ? 'Solution copied to clipboard. Paste it into the GeeksforGeeks editor.'
-        : 'Problem opened. Open its solution file first to copy code automatically.');
+    // From the sidebar the clicked problem may not be the one in the editor: only send code that belongs to it.
+    const sameProblem = resolved && resolved.problem.id === target.id;
+    await openOnGfg(deps, sameProblem ? resolved.problem : target, sameProblem ? resolved.language : undefined, sameProblem ? resolved.filePath : undefined);
 }
 async function markSolvedCommand(deps, arg, solved) {
-    const problemId = arg?.problem?.id ?? resolveFromActiveEditorOrArg(deps, arg)?.problem.id;
-    if (!problemId) {
+    const problem = arg?.problem ?? resolveFromActiveEditorOrArg(deps, arg)?.problem;
+    if (!problem?.id) {
         vscode.window.showWarningMessage('GfG DSA: could not determine which problem to update.');
         return;
     }
-    if (solved) {
-        await deps.progress.markSolved(problemId);
-    }
-    else {
-        await deps.progress.markUnsolved(problemId);
-    }
+    await setSolved(deps, problem, solved);
 }
 async function pickLanguageCommand(deps, arg) {
     const resolved = resolveFromActiveEditorOrArg(deps, arg);
@@ -275,17 +541,9 @@ async function pickLanguageCommand(deps, arg) {
         vscode.window.showWarningMessage('GfG DSA: open a problem first.');
         return;
     }
-    const languages = ['cpp', 'java', 'python', 'javascript', 'c'];
-    const pickedLabel = await vscode.window.showQuickPick(languages, {
-        placeHolder: 'Choose language for this problem'
-    });
-    if (!pickedLabel)
+    const picked = await vscode.window.showQuickPick(languagesFor(resolved.problem).map((l) => ({ label: l.label, description: l.id === resolved.language ? 'current' : undefined, id: l.id })), { placeHolder: 'Choose language for this problem' });
+    if (!picked)
         return;
-    const picked = pickedLabel;
-    const filePath = await (0, solutionFiles_1.ensureSolutionFile)(resolved.problem, picked);
-    deps.registry.register({ problem: resolved.problem, language: picked, filePath });
-    const doc = await vscode.workspace.openTextDocument(filePath);
-    await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.One, preview: false });
-    deps.panels.show(resolved.problem, picked, (action) => handlePanelAction(deps, resolved.problem, picked, filePath, action));
+    await showProblem(deps, resolved.problem, picked.id);
 }
 //# sourceMappingURL=commands.js.map

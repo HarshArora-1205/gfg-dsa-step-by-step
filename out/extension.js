@@ -45,6 +45,7 @@ const problemPanel_1 = require("./panels/problemPanel");
 const openSolutionsRegistry_1 = require("./runner/openSolutionsRegistry");
 const commands_1 = require("./commands");
 const browserManager_1 = require("./scraper/browserManager");
+const practiceTracker_1 = require("./practice/practiceTracker");
 async function migrateLegacyGlobalStorage(context) {
     const targetDir = context.globalStorageUri.fsPath;
     const legacyDir = path.join(path.dirname(targetDir), 'aniket-johri.cpp-practice-vscode');
@@ -81,10 +82,17 @@ async function activate(context) {
         statusBar.text = `$(check) GfG DSA: ${solvedCount} solved`;
         statusBar.show();
     };
+    const tracker = (0, practiceTracker_1.createPracticeTracker)(context, { configSection: 'gfgPractice', commandPrefix: 'gfgPractice', label: 'GfG DSA', priority: 48 });
+    const deps = { context, cache, progress, tree, panels, registry, tracker };
     const syncActiveContext = (editor) => {
         const filePath = editor?.document?.uri?.scheme === 'file' ? editor.document.uri.fsPath : undefined;
-        const active = Boolean(filePath && registry.lookup(filePath));
-        void vscode.commands.executeCommand('setContext', 'gfgPractice.hasActiveProblem', active);
+        // Also recognises solution files opened from the explorer (e.g. after a reload).
+        const entry = filePath ? (0, commands_1.tryRegisterOpenFile)(deps, filePath) : undefined;
+        void vscode.commands.executeCommand('setContext', 'gfgPractice.hasActiveProblem', Boolean(entry));
+        if (entry) {
+            // Only another problem's file moves the timer; notes, the panel or the terminal don't stop it.
+            tracker.setActiveProblem({ id: entry.problem.id, title: entry.problem.title });
+        }
     };
     updateStatusBar();
     syncActiveContext(vscode.window.activeTextEditor);
@@ -94,7 +102,8 @@ async function activate(context) {
         progress.onDidChange(() => updateStatusBar()),
         vscode.window.onDidChangeActiveTextEditor((editor) => syncActiveContext(editor))
     );
-    (0, commands_1.registerCommands)({ context, cache, progress, tree, panels, registry });
+    context.subscriptions.push(tracker.onDidTick((snapshot) => panels.postTick(snapshot)));
+    (0, commands_1.registerCommands)(deps);
     if (!cache.getTopics()) {
         vscode.window
             .showInformationMessage('GfG DSA: no topics loaded yet. Run "GFG: Refresh Topic List" to get started.', 'Refresh now')
