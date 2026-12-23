@@ -79,8 +79,8 @@ test("[win32-sim] C++ code-only CRLF file is compiled inside the driver", async 
 test("[win32-sim] Java: Solution.java in the temp folder, classes next to it, driver class started", async () => {
   const { calls, result } = await runSimulated("Solution.java", crlf(solvedTemplate(scaledSum, "java", "return a * b + a;")), "java", { stdout: "15\r\n~\r\n" });
   const [compile, run] = calls;
-  const dir = compile.args[1];
-  assert.deepStrictEqual([compile.command, compile.args], ["javac", ["-d", dir, `${dir}\\Solution.java`]]);
+  const dir = compile.args[3];
+  assert.deepStrictEqual([compile.command, compile.args], ["javac", ["-encoding", "UTF-8", "-d", dir, `${dir}\\Solution.java`]]);
   assert.deepStrictEqual([run.command, run.args], ["java", ["-cp", dir, "GFG"]]);
   assert.strictEqual(result.passed, true);
 });

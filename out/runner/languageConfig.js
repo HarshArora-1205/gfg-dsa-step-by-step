@@ -77,7 +77,8 @@ function getLanguageConfig(language) {
             return {
                 compile: (sourcePath, outDir) => ({
                     command: getOverride('java-compiler') ?? 'javac',
-                    args: ['-d', outDir, sourcePath],
+                    // Sources are written as UTF-8; before JDK 18 javac on Windows assumes the local code page.
+                    args: ['-encoding', 'UTF-8', '-d', outDir, sourcePath],
                     // Java's run step needs the class name, not a binary path; the runner
                     // derives it from the source's public class name (see codeRunner.ts).
                     outputPath: outDir
