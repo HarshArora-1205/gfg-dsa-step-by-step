@@ -405,7 +405,8 @@ async function runCases(sourcePath, language, problem, cases) {
                 });
                 continue;
             }
-            const body = testCase.stdin.replace(/\r\n/g, '\n').replace(/\s+$/, '');
+            const unix = testCase.stdin.replace(/\r\n/g, '\n');
+            const body = testCase.exact ? unix : unix.replace(/\s+$/, '');
             const stdin = `${wantsCount ? '1\n' : ''}${body}\n`;
             const run = await runProcess(runCommand.command, runCommand.args, stdin, tmpDir, RUN_TIMEOUT_MS, env);
             if (run.spawnError?.code === 'ENOENT') {

@@ -366,6 +366,8 @@ function caseToRunnable(problem, testCase) {
         const filled = args.some((a) => a.trim() !== '') || blankIsInput;
         return {
             stdin: filled ? (0, gfgApi_1.argsToStdin)(args, format) : undefined,
+            // Built from the argument boxes: sent as built, so an empty last string argument stays a line of its own.
+            exact: true,
             input: format.labels.map((label, i) => `${label} = ${args[i]}`).join('\n'),
             output: testCase.expected
         };

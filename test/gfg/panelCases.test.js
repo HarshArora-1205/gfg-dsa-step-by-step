@@ -34,6 +34,7 @@ test("caseToRunnable: arguments become judge stdin, raw goes through, blank argu
   const countBelow = detailOf(PROBLEMS.countBelow);
   assert.deepStrictEqual(caseToRunnable(countBelow, { mode: "args", args: ["5", "[1, 9]"], expected: "1" }), {
     stdin: "5\n1 9",
+    exact: true,
     input: "limit = 5\narr[] = [1, 9]",
     output: "1"
   });

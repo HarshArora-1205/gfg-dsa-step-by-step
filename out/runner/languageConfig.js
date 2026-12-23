@@ -69,7 +69,7 @@ function getLanguageConfig(language) {
             return {
                 compile: (sourcePath, outDir) => {
                     const exe = path.join(outDir, process.platform === 'win32' ? 'solution.exe' : 'solution.out');
-                    return { command: getCompiler('c'), args: ['-O2', sourcePath, '-o', exe], outputPath: exe };
+                    return { command: getCompiler('c'), args: ['-O2', sourcePath, '-o', exe, '-lm'], outputPath: exe };
                 },
                 run: (_sourcePath, compiledPath) => ({ command: compiledPath, args: [] })
             };

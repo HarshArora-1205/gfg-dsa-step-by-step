@@ -96,6 +96,22 @@ test("runtime errors: non-zero exit and a crash signal", async () => {
   assert.match(crashed.results[0].errorOutput, /^Runtime error \(SIGSEGV\)/);
 });
 
+test("an empty last string argument is still a line of input; typed input loses its trailing blank lines", async () => {
+  skipIfMissing("python3");
+  const file = write("python", "a = input()\nb = input()\nprint(len(a) + len(b))\n");
+  const built = await runCases(file, "python", undefined, [{ stdin: "abc\n", output: "3", exact: true }]);
+  assert.deepStrictEqual([built.results[0].passed, built.results[0].errorOutput || ""], [true, ""]);
+  const typed = await runCases(file, "python", undefined, [{ stdin: "abc\n\n\n", output: "3" }]);
+  assert.strictEqual(typed.results[0].passed, false, "one line only: the second input() has nothing to read");
+});
+
+test("c: a program that uses the math library links", async () => {
+  skipIfMissing("gcc");
+  const source = "#include <stdio.h>\n#include <math.h>\nint main(void) { double x; scanf(\"%lf\", &x); printf(\"%.0f\\n\", pow(x, 1.5)); return 0; }\n";
+  const report = await runCases(write("c", source), "c", undefined, [{ stdin: "4", output: "8" }]);
+  assert.deepStrictEqual([report.compileError || "", report.results[0].passed], ["", true]);
+});
+
 test("a non-zero exit is a failure even when the output is right", async () => {
   skipIfMissing("python3");
   const report = await runCases(write("python", "import sys\nprint(5)\nsys.exit(3)\n"), "python", undefined, [{ stdin: "", output: "5" }]);
