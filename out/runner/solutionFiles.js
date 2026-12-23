@@ -39,6 +39,7 @@ const fs = __importStar(require("fs"));
 const os = __importStar(require("os"));
 const path = __importStar(require("path"));
 const types_1 = require("../types");
+const leetcodeMapper_1 = require("./leetcodeMapper");
 const FALLBACK_BOILERPLATE = {
     cpp: (title) => `// ${title}\n// Add your solution inside the class below.\nclass Solution {\n  public:\n    // Implement the method described in the problem statement.\n};\n`,
     c: (title) => `// ${title}\n#include <stdio.h>\n\nint main() {\n    return 0;\n}\n`,
@@ -84,21 +85,16 @@ async function findOrMigrateProblemDir(root, problemId, preferredDir) {
         for (const entry of entries) {
             if (!entry.isDirectory())
                 continue;
-            if (entry.name === problemId) {
-                const legacyDir = path.join(root, entry.name);
-                await fs.promises.mkdir(path.dirname(preferredDir), { recursive: true });
-                try {
-                    await fs.promises.rename(legacyDir, preferredDir);
-                    return preferredDir;
-                }
-                catch {
-                    return legacyDir;
-                }
-            }
             for (const diff of difficulties) {
                 const candidate = path.join(root, entry.name, diff, problemId);
                 if (fs.existsSync(candidate)) {
-                    return candidate;
+                    try {
+                        await fs.promises.rename(candidate, preferredDir);
+                        return preferredDir;
+                    }
+                    catch {
+                        return candidate;
+                    }
                 }
             }
         }
@@ -151,7 +147,7 @@ function isUntouchedPlaceholder(existing) {
 /**
  * Ensures a solution file exists for (problem, language), creating it from
  * GfG's own starter code + main() harness when available, or full runnable boilerplate otherwise.
- * Solutions are organized under <Topic>/<Easy|Medium|Hard>/<problem.id>/.
+ * Solutions are organized directly under <gfg-solutions>/<problem.id>/.
  * Returns the file's absolute path without overwriting an existing file,
  * so the user's in-progress work is never clobbered by re-opening a problem.
  */
@@ -159,21 +155,27 @@ async function ensureSolutionFile(problem, language) {
     const root = await resolveSolutionsRoot();
     const ext = types_1.LANGUAGE_FILE_EXT[language];
     const fileName = language === 'java' ? 'Solution.java' : `${problem.id}.${ext}`;
-    const topicFolder = resolveTopicFolder(problem);
-    const difficultyFolder = normalizeDifficultyFolder(problem.difficulty);
-    const preferredDir = path.join(root, topicFolder, difficultyFolder, problem.id);
+    const preferredDir = path.join(root, problem.id);
     const problemDir = await findOrMigrateProblemDir(root, problem.id, preferredDir);
     await fs.promises.mkdir(problemDir, { recursive: true });
     const filePath = path.join(problemDir, fileName);
-    const buildContent = () => language === 'cpp'
-        ? buildCppTemplate(problem)
-        : (problem.starterCode[language] ?? FALLBACK_BOILERPLATE[language](problem.title));
+    const lcMatch = (0, leetcodeMapper_1.findLeetCodeMatch)(problem);
+    const buildContent = () => {
+        const raw = language === 'cpp'
+            ? buildCppTemplate(problem)
+            : (problem.starterCode[language] ?? FALLBACK_BOILERPLATE[language](problem.title));
+        return (0, leetcodeMapper_1.prependLeetCodeCommentIfMissing)(raw, lcMatch, language);
+    };
     try {
         await fs.promises.access(filePath, fs.constants.F_OK);
-        if (language === 'cpp') {
-            const existing = await fs.promises.readFile(filePath, 'utf-8');
-            if (isUntouchedPlaceholder(existing)) {
-                await fs.promises.writeFile(filePath, buildContent(), 'utf-8');
+        const existing = await fs.promises.readFile(filePath, 'utf-8');
+        if (language === 'cpp' && isUntouchedPlaceholder(existing)) {
+            await fs.promises.writeFile(filePath, buildContent(), 'utf-8');
+        }
+        else if (lcMatch) {
+            const updated = (0, leetcodeMapper_1.prependLeetCodeCommentIfMissing)(existing, lcMatch, language);
+            if (updated !== existing) {
+                await fs.promises.writeFile(filePath, updated, 'utf-8');
             }
         }
         return filePath; // already exists - don't touch the user's code

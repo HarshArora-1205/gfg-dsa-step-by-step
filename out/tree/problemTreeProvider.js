@@ -37,6 +37,7 @@ exports.ProblemTreeProvider = exports.MessageTreeItem = exports.ProblemTreeItem 
 const vscode = __importStar(require("vscode"));
 const problemListScraper_1 = require("../scraper/problemListScraper");
 const topicScraper_1 = require("../scraper/topicScraper");
+const leetcodeMapper_1 = require("../runner/leetcodeMapper");
 const STATUS_ICON = {
     solved: 'check',
     attempted: 'circle-large-outline',
@@ -92,8 +93,11 @@ class ProblemTreeItem extends vscode.TreeItem {
     constructor(problem, status) {
         super(problem.title, vscode.TreeItemCollapsibleState.None);
         this.problem = problem;
-        this.description = `${problem.difficulty}${problem.accuracyPercent !== undefined ? ' · ' + problem.accuracyPercent + '%' : ''}`;
-        this.tooltip = `${problem.title}\nDifficulty: ${problem.difficulty}\nStatus: ${status}`;
+        const lcMatch = (0, leetcodeMapper_1.findLeetCodeMatch)(problem);
+        const lcDesc = lcMatch ? ` · LC ${lcMatch.id ? '#' + lcMatch.id : 'Match'}` : '';
+        const lcTip = lcMatch ? `\nLeetCode: ${lcMatch.id ? lcMatch.id + '. ' : ''}${lcMatch.title} (${lcMatch.url})` : '';
+        this.description = `${problem.difficulty}${problem.accuracyPercent !== undefined ? ' · ' + problem.accuracyPercent + '%' : ''}${lcDesc}`;
+        this.tooltip = `${problem.title}\nDifficulty: ${problem.difficulty}\nStatus: ${status}${lcTip}`;
         this.iconPath = new vscode.ThemeIcon(STATUS_ICON[status] ?? 'circle-outline', new vscode.ThemeColor(DIFFICULTY_COLOR[problem.difficulty]));
         this.contextValue = 'problem';
         this.command = { command: 'gfgPractice.openProblem', title: 'Open Problem', arguments: [problem] };

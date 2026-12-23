@@ -117,7 +117,7 @@ function extractSubmissionCode(fullCode, language) {
     }
     const head = fullCode
         .slice(0, mainMatch.index)
-        .replace(/^\s*\/\/\s*(?:Problem|URL|Difficulty):[^\r\n]*\r?\n?/gm, '')
+        .replace(/^\s*\/\/\s*(?:Problem|URL|Difficulty|LeetCode):[^\r\n]*\r?\n?/gm, '')
         .replace(/^\s*#include[^\r\n]*\r?\n/gm, '')
         .replace(/^\s*using\s+namespace\s+std;\s*\r?\n?/gm, '')
         .trim();

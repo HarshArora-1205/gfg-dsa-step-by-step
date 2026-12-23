@@ -35,6 +35,7 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ProblemPanelManager = void 0;
 const vscode = __importStar(require("vscode"));
+const leetcodeMapper_1 = require("../runner/leetcodeMapper");
 /**
  * Keeps at most one Webview panel open per problem id, and lets the rest
  * of the extension push run results into an already-open panel instead
@@ -73,6 +74,10 @@ class ProblemPanelManager {
     renderHtml(webview, problem, language) {
         const nonce = String(Date.now());
         const savedCustom = this.customState.get(problem.id) ?? { input: '', expected: '' };
+        const lcMatch = (0, leetcodeMapper_1.findLeetCodeMatch)(problem);
+        const lcBadgeHtml = lcMatch
+            ? `<a class="badge" href="${escapeHtml(lcMatch.url)}" style="text-decoration:none;">LeetCode ${lcMatch.id ? '#' + escapeHtml(lcMatch.id) + ': ' : ''}${escapeHtml(lcMatch.title)} ↗</a>`
+            : '';
         const samplesHtml = problem.samples
             .map((s, i) => `
         <div class="sample">
@@ -130,6 +135,7 @@ class ProblemPanelManager {
   <h1>${escapeHtml(problem.title)}</h1>
   <span class="badge difficulty difficulty-${problem.difficulty.toLowerCase()}">${escapeHtml(problem.difficulty)}</span>
   <span class="badge language">Language: ${escapeHtml(language)}</span>
+  ${lcBadgeHtml}
   <div class="tags">${problem.tags.map((t) => `<span class="tag">#${escapeHtml(t)}</span>`).join('')}</div>
 
   <div>${problem.descriptionHtml || '<em>No description could be scraped for this problem. Use "Open in Browser" to read it on GfG.</em>'}</div>
